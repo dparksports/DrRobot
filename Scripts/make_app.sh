@@ -34,7 +34,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleDisplayName</string>   	<string>Dr Robot</string>
 	<key>CFBundleIdentifier</string>     <string>local.drrobot.app</string>
 	<key>CFBundleVersion</key>           <string>$VERSION</string>
-	<key>CFBundleShortVersionString</string><string>$VERSION</string>
+	<key>CFBundleShortVersionString</string><string>${VERSION%%.*}.$(echo "$VERSION" | cut -d. -f2-3)</string>
 	<key>CFBundleExecutable</string>     <string>DrRobot</string>
 	<key>CFBundlePackageType</string>    <string>APPL</string>
 	<key>CFBundleDevelopmentRegion</string><string>en</string>

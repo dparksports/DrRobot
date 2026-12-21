@@ -49,8 +49,8 @@ enum SelfTest {
 
         let (devs, _) = Adb.parseDevices("""
         List of devices attached
-        R5CX71W4KQW      device usb:18874368 product:e3quew model:SM_S928U1 device:e3q transport_id:1
-        C8T260514011558  unauthorized usb:1 transport_id:2
+        R5CXT000X7Q      device usb:18874368 product:e3quew model:SM_S928U1 device:e3q transport_id:1
+        C8TFAKE000001  unauthorized usb:1 transport_id:2
         emulator-5554    offline product:sdk_gphone64_arm64 device:emu64a transport_id:3
 
         """)

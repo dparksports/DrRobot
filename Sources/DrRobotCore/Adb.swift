@@ -88,7 +88,7 @@ public struct Adb: Sendable {
     }
 
     /// Pure parser for `adb devices -l`:
-    /// `C8T260514011558\tdevice usb:… product:Stratus_C8 model:Stratus_C8 device:Stratus_C8 transport_id:2`
+    /// `C8TFAKE000001\tdevice usb:… product:Stratus_C8 model:Stratus_C8 device:Stratus_C8 transport_id:2`
     public static func parseDevices(_ text: String) -> ([AndroidDevice], note: String?) {
         var devs: [AndroidDevice] = []
         for raw in text.components(separatedBy: .newlines) {

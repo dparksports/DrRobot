@@ -79,7 +79,7 @@ public func fmtDate(_ d: Date) -> String {
 }
 
 public enum Redactor {
-    /// Keeps the first 3 and last 3 characters: `R5CX71W4KQW` → `R5C…KQW`.
+    /// Keeps the first 3 and last 3 characters: `ABCDEFGHIJ12` → `ABC…J12`.
     public static func mask(_ s: String) -> String {
         guard s.count > 6 else { return String(repeating: "•", count: max(s.count, 3)) }
         return s.prefix(3) + "…" + s.suffix(3)
