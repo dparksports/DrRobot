@@ -7,6 +7,7 @@ struct RootView: View {
     enum Section: String, CaseIterable, Identifiable {
         case overview = "Overview", findings = "Findings", fix = "Fix issues"
         case debloat = "Debloat", malware = "Malware", issues = "Issues", report = "Report"
+        case files = "Mac files"
         var id: String { rawValue }
 
         var symbol: String {
@@ -18,6 +19,7 @@ struct RootView: View {
             case .malware: return "shield.lefthalf.filled"
             case .issues: return "clock.arrow.circlepath"
             case .report: return "doc.richtext"
+            case .files: return "folder.badge.questionmark"
             }
         }
     }
@@ -43,6 +45,9 @@ struct RootView: View {
         .sheet(isPresented: $model.showModifyConsent) {
             ConsentView(kind: .modify).environmentObject(model)
         }
+        .sheet(isPresented: $model.showFilesConsent) {
+            ConsentView(kind: .files).environmentObject(model)
+        }
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } })) {
@@ -61,6 +66,7 @@ struct RootView: View {
         case .malware: MalwareView()
         case .issues: IssuesView()
         case .report: ReportView()
+        case .files: FilesView()
         }
     }
 
@@ -79,22 +85,34 @@ struct RootView: View {
                 ProgressView().controlSize(.small)
             }
 
-            Button {
-                Task { await model.checkup(full: false) }
-            } label: {
-                Label("Check phone", systemImage: "play.circle.fill")
-            }
-            .keyboardShortcut("r", modifiers: .command)
-            .disabled(model.busy || !model.ready)
-            .help("Quick check — about half a minute, read-only (⌘R)")
-
-            Menu("Full check") {
-                Button("Run a full check (a few minutes)") {
-                    Task { await model.checkup(full: true) }
+            // The one action of the screen showing: the phone's check, or the file check.
+            if model.section == .files {
+                Button {
+                    Task { await model.scanFiles() }
+                } label: {
+                    Label("Check files", systemImage: "play.circle.fill")
                 }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(model.busy || model.foldersToCheck.isEmpty)
+                .help("Check the folders chosen under Mac files — read-only (⌘R)")
+            } else {
+                Button {
+                    Task { await model.checkup(full: false) }
+                } label: {
+                    Label("Check phone", systemImage: "play.circle.fill")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(model.busy || !model.ready)
+                .help("Quick check — about half a minute, read-only (⌘R)")
+
+                Menu("Full check") {
+                    Button("Run a full check (a few minutes)") {
+                        Task { await model.checkup(full: true) }
+                    }
+                }
+                .disabled(model.busy || !model.ready)
+                .help("Adds battery, background activity and network detail")
             }
-            .disabled(model.busy || !model.ready)
-            .help("Adds battery, background activity and network detail")
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.dataDir)])
@@ -106,6 +124,8 @@ struct RootView: View {
     }
 
     func badge(for s: Section) -> Int {
+        // The file check needs no phone, so its badge stands on its own.
+        if s == .files { return model.fileAlertCount }
         guard let c = model.checkup else { return 0 }
         switch s {
         case .findings:
@@ -118,6 +138,8 @@ struct RootView: View {
             return model.notableRisks.count
         case .issues:
             return model.openIssueCount
+        case .files:
+            return model.fileAlertCount
         default:
             return 0
         }
@@ -132,19 +154,20 @@ struct ConsentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Image(systemName: kind == .analysis ? "stethoscope.circle.fill" : "wrench.and.screwdriver.circle.fill")
+            Image(systemName: words.icon)
                 .font(.system(size: 44)).foregroundStyle(.teal)
-            Text(kind == .analysis ? "Welcome to Dr Robot" : "Allow Dr Robot to fix issues?")
+                .accessibilityHidden(true)
+            Text(words.title)
                 .font(.title2).bold()
-            Text(kind == .analysis ? Consent.analysisText : Consent.modifyText)
+            Text(words.text)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(kind == .analysis ? "What Dr Robot reads" : "What fixing means")
-            Text("Only use Dr Robot on a phone you own or have been asked to fix.")
+                .accessibilityLabel(words.readingLabel)
+            Text(words.footnote)
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Not now") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(kind == .analysis ? "I understand — check my phone" : "Allow changes") {
+                Button(words.button) {
                     model.grant(kind)
                     dismiss()
                 }
@@ -154,5 +177,19 @@ struct ConsentView: View {
         }
         .padding(26)
         .frame(width: 540)
+    }
+
+    var words: (icon: String, title: String, text: String, readingLabel: String, footnote: String, button: String) {
+        switch kind {
+        case .analysis:
+            return ("stethoscope.circle.fill", "Welcome to Dr Robot", Consent.analysisText, "What Dr Robot reads",
+                    "Only use Dr Robot on a phone you own or have been asked to fix.", "I understand — check my phone")
+        case .modify:
+            return ("wrench.and.screwdriver.circle.fill", "Allow Dr Robot to fix issues?", Consent.modifyText, "What fixing means",
+                    "Only use Dr Robot on a phone you own or have been asked to fix.", "Allow changes")
+        case .files:
+            return ("folder.badge.questionmark", "Allow Dr Robot to check files on this Mac?", Consent.filesText, "What the file check reads",
+                    "Nothing is uploaded. A file is moved only when you name it, and it can be put back.", "Allow the file check")
+        }
     }
 }

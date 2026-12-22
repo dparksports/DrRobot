@@ -8,6 +8,7 @@ struct OverviewView: View {
         Page("Overview") {
             if !model.adbAvailable || model.currentDevice == nil || !model.ready {
                 SetupView()
+                macFilesPointer
             }
             if let c = model.checkup {
                 deviceCard(c)
@@ -131,6 +132,27 @@ struct OverviewView: View {
             }
             Button("Review fixes") { model.goToFixes() }
                 .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 4)
+        }
+    }
+}
+
+extension OverviewView {
+    /// The file check needs no phone — say so where someone without one is looking.
+    var macFilesPointer: some View {
+        Card {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: RootView.Section.files.symbol)
+                    .font(.title2).foregroundStyle(.teal)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("No phone at hand? Check this Mac instead.").font(.headline)
+                    Text("Dr Robot can look through Downloads, Documents and Desktop for files that are not what they seem, and at what starts automatically. It changes nothing until you say so.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button("Open Mac files") { model.section = .files }
+            }
         }
     }
 }

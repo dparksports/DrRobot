@@ -5,7 +5,7 @@ The Android device doctor. Connect a phone over USB and Dr Robot reads it, expla
 Built on Google's `adb`. No root needed. Nothing is installed on the phone. Nothing is uploaded.
 
 - **Dr Robot CLI** — `checkup`, `fix`, `debloat`, `malware`, `issues`, `report`, `watch`, `files`. Builds anywhere Swift builds.
-- **Dr Robot.app** — the native app for non-technical users, at `Sources/DrRobotApp`. It builds with the bare Command Line Tools — no Xcode needed: SwiftUI's `State` is declared twice in current SDKs (a macro whose plugin ships only with Xcode, and the classic property wrapper), and the `@PlainState` typealias in `PlainState.swift` steers the code to the wrapper.
+- **Dr Robot.app** — the native app for non-technical users, at `Sources/DrRobotApp`. Its **Mac files** screen runs the file check and manages quarantine; it needs no phone. It builds with the bare Command Line Tools — no Xcode needed: SwiftUI's `State` is declared twice in current SDKs (a macro whose plugin ships only with Xcode, and the classic property wrapper), and the `@PlainState` typealias in `PlainState.swift` steers the code to the wrapper.
 
 ## What it does
 
@@ -133,7 +133,7 @@ The file check is tested the same way: 123 checks on purpose-built sample files 
 
 Part of the root package, and it builds without Xcode. Current SDKs declare SwiftUI's `State` twice — as a macro whose implementation lives in Xcode's `SwiftUIMacros` plugin, and as the classic property wrapper — and the compiler prefers the macro. A typealias can only name the type, so `@PlainState` (in `PlainState.swift`) resolves to the wrapper, which behaves the same at run time and needs no plugin. `Scripts/ci.sh` fails the build if a bare `@State` slips back in. `Scripts/make_app.sh` bundles the release binary as `dist/DrRobot.app` — icon rendered by `Scripts/make_icon.swift`, ad-hoc signed, not sandboxed (it must run `adb`).
 
-It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history and the report. Every screen was rendered off-screen against the simulated phone and reviewed before release. The file check is in the CLI only for now; its screen is the next release.
+It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history, the report, and the **Mac files** screen: folders to check (the three standard ones as checkboxes, plus folders you add), one **Check files** button, a card per flagged file with *Show in Finder* and *Move to quarantine…* behind a confirmation, startup items, could-not-be-checked, and a Quarantine card with *Put back*. The last scan and everything in quarantine are there from launch, so a file can be put back days later. Every screen was rendered off-screen against the simulated phone and reviewed before release; the Mac files screen in every state, in light and dark appearance, with its model driven end to end on made-up folders.
 
 ## Verification status
 
@@ -142,7 +142,8 @@ It has the setup checklist (including a one-click install of Google's platform-t
 | Engine + CLI, offline | 273/273 selftest checks (one more runs only with `--fixtures`); `DrRobot demo` renders the whole CLI flow on a simulated phone and a made-up sample folder |
 | File check (this Mac) | Engine, CLI, quarantine and restore verified offline on purpose-built samples (123 checks): what each file really is, name tricks, documents that run code, scripts, profiles, archives, Android app files, startup items, the permission gate, quarantine → restore round trips, the audit log, the ledger. **Not an antivirus.** |
 | File check on real folders | **Not yet run — by design.** No scan of anyone's real Downloads, Documents or Desktop has been made as part of development; the first one waits for that person's go-ahead. |
-| File check in the native app · files on the phone | Not in this release. The Files screen and the phone source over USB are the next two releases; the phone side is verified on a connected S24 Ultra first. |
+| File check in the native app | The Mac files screen, rendered off-screen in every state (no permission, consent sheet, fresh, flagged, after a quarantine, clean, startup items, busy) in light and dark appearance and reviewed; its model (folder choice, scan, permission gate, quarantine, restore) driven end to end on made-up folders: 10/10. Not yet used on a real person's folders. |
+| Files on the phone | Not yet. Next release; verified on a connected S24 Ultra first. |
 | Parsers against real phone output | 9/9 checks on captures from a Galaxy S24 Ultra (SM-S928U1, One UI on Android 17): device policy, batterystats, alarms, jobscheduler, notification listeners, connectivity, drop box, crash buffer |
 | Live end-to-end checkup on the S24 Ultra | **Pending** — the phone was unplugged before the first full run |
 | Output formats not present in the captures | **Tolerant, not yet confirmed live**: `pm list packages -f -i -U` suffix order, `cmd appops query-op`, `dumpsys thermalservice`, `dumpsys battery`, `cmd package query-activities --brief`, `dumpsys vpn_management`. A missing source degrades to a note, never a failure. |

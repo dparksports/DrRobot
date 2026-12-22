@@ -60,7 +60,8 @@ Quick start:
   ./DrRobot debloat                       # preloaded apps to turn off
   ./DrRobot malware · issues · report     # the other views
 
-Files on this Mac (no phone needed — not an antivirus, nothing is uploaded):
+Files on this Mac (no phone needed — not an antivirus, nothing is uploaded;
+in DrRobot.app this is the "Mac files" screen):
   ./DrRobot files --consent                # Downloads, Documents, Desktop + what starts automatically
   ./DrRobot files --quarantine <id>        # move one flagged file out of the way; --restore <id> puts it back
   ./DrRobot quarantine                     # what is in quarantine, and how to put it back

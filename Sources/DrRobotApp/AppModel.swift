@@ -3,7 +3,32 @@ import Foundation
 import SwiftUI
 import DrRobotCore
 
-enum ConsentKind { case analysis, modify }
+enum ConsentKind { case analysis, modify, files }
+
+/// What a "Move to quarantine" confirmation is about: a flagged file, or a startup item.
+enum FileTarget: Equatable {
+    case file(FileVerdict)
+    case startup(StartupItem)
+
+    var id: String {
+        switch self {
+        case .file(let v): return v.id
+        case .startup(let i): return i.id
+        }
+    }
+    var name: String {
+        switch self {
+        case .file(let v): return v.name
+        case .startup(let i): return i.label
+        }
+    }
+    var canQuarantine: Bool {
+        switch self {
+        case .file(let v): return v.canQuarantine
+        case .startup(let i): return i.canQuarantine
+        }
+    }
+}
 
 /// The single source of state for every screen. All engine calls go through
 /// here, on the main actor; progress from the collector arrives on a background
@@ -35,17 +60,34 @@ final class AppModel: ObservableObject {
     @Published var showAnalysisConsent = false
     @Published var showModifyConsent = false
     @Published var installingTools = false
+    // Files on this Mac.
+    /// The last scan, as it was saved — loaded at launch, replaced by each new check.
+    @Published var fileScan: FileScanResult?
+    /// Which of the standard folders (Downloads, Documents, Desktop) are checked.
+    @Published var fileFolders: Set<String> = []
+    /// Folders the user added.
+    @Published var extraFolders: [String] = []
+    @Published var fileQuarantine: [QuarantineRecord] = []
+    @Published var showFilesConsent = false
 
     let dataDir: String
     private var poll: Task<Void, Never>?
 
     static let modeKey = "fixMode"
+    static let fileFoldersKey = "fileFolders"
+    static let extraFoldersKey = "fileExtraFolders"
 
     init(dataDir: String = Paths.dataDir()) {
         self.dataDir = dataDir
         consent = Consent.level(dataDir: dataDir)
         mode = FixMode(rawValue: UserDefaults.standard.string(forKey: AppModel.modeKey) ?? "") ?? .defaultMode
         adbAvailable = Adb.bin() != nil
+        // The file check stands on its own: the last scan and anything waiting in quarantine are
+        // there from the first moment, phone or no phone.
+        fileFolders = Set(UserDefaults.standard.stringArray(forKey: AppModel.fileFoldersKey) ?? FileScan.defaultFolders())
+        extraFolders = UserDefaults.standard.stringArray(forKey: AppModel.extraFoldersKey) ?? []
+        fileScan = FileSessionStore.latest(dataDir: dataDir)
+        fileQuarantine = Quarantine.records(dataDir: dataDir)
         if consent == .none { showAnalysisConsent = true }
         startPolling()
     }
@@ -64,6 +106,14 @@ final class AppModel: ObservableObject {
     /// True once a fix needs permission the user has not given yet.
     var canModify: Bool { consent.allowsModifying }
     var isManaged: Bool { checkup?.deviceOwner != nil }
+    var filesAllowed: Bool { Consent.allowsReadingFiles(dataDir: dataDir) }
+    /// Worth a badge in the sidebar: the urgent and important findings of the last file check.
+    var fileAlertCount: Int { fileScan?.alerts.count ?? 0 }
+    /// The standard folders switched on, then the added ones. Only folders that exist.
+    var foldersToCheck: [String] {
+        FileScan.defaultFolders().filter { fileFolders.contains($0) }
+            + extraFolders.filter { FileManager.default.fileExists(atPath: $0) }
+    }
     var openIssueCount: Int { issues.filter { $0.state == .open }.count }
     var notableRisks: [AppRisk] { Indicators.notable(checkup?.risks ?? []) }
 
@@ -91,6 +141,7 @@ final class AppModel: ObservableObject {
         switch kind {
         case .analysis: Consent.grantAnalysis(dataDir: dataDir)
         case .modify: Consent.grantModify(dataDir: dataDir)
+        case .files: Consent.grantFiles(dataDir: dataDir)
         }
         consent = Consent.level(dataDir: dataDir)
     }
@@ -212,6 +263,79 @@ final class AppModel: ObservableObject {
         guard let c = checkup else { return }
         IssueStore(dataDir: dataDir, serial: c.device.serial).dismiss(issue.id)
         refreshIssues()
+    }
+
+    // MARK: files on this Mac
+
+    func toggleFolder(_ path: String, on: Bool) {
+        if on { fileFolders.insert(path) } else { fileFolders.remove(path) }
+        rememberFolders()
+    }
+
+    func addFolder(_ url: URL) {
+        let path = FileDisplay.standard(url.path)
+        // A standard folder is switched on with its own checkbox, not added twice.
+        if FileScan.defaultFolders().contains(path) { fileFolders.insert(path) } else if !extraFolders.contains(path) { extraFolders.append(path) }
+        rememberFolders()
+    }
+
+    func removeFolder(_ path: String) {
+        extraFolders.removeAll { $0 == path }
+        rememberFolders()
+    }
+
+    private func rememberFolders() {
+        UserDefaults.standard.set(Array(fileFolders), forKey: AppModel.fileFoldersKey)
+        UserDefaults.standard.set(extraFolders, forKey: AppModel.extraFoldersKey)
+    }
+
+    func scanFiles() async {
+        guard !busy else { return }
+        guard filesAllowed else { showFilesConsent = true; return }
+        let folders = foldersToCheck
+        guard !folders.isEmpty else { errorMessage = "Choose at least one folder to check."; return }
+        busy = true
+        progress = "Looking in " + FileDisplay.homeTilde(folders[0]) + "…"
+        let r = await FileScan.run(folders: folders, dataDir: dataDir,
+                                   progress: { text in DispatchQueue.main.async { self.progress = text } })
+        fileScan = r
+        busy = false
+        if r.denied { showFilesConsent = true; return }
+        refreshQuarantine()
+        message = r.flagged.isEmpty && r.startupItems.isEmpty
+            ? "Nothing suspicious was found by these checks." : "\(r.flagged.count) file(s) need a look."
+    }
+
+    /// Moves one file or startup item the user has already confirmed on screen.
+    func quarantine(_ target: FileTarget) {
+        guard !busy, target.canQuarantine else { return }
+        busy = true
+        progress = "Moving to quarantine…"
+        let o: FileActionOutcome
+        switch target {
+        case .file(let v): o = Quarantine.move(v, dataDir: dataDir)
+        case .startup(let i): o = Quarantine.move(i, dataDir: dataDir)
+        }
+        busy = false
+        refreshQuarantine()
+        if o.ok {
+            fileScan?.flagged.removeAll { $0.id == o.id }
+            fileScan?.startupItems.removeAll { $0.id == o.id }
+            message = "Moved to quarantine. Nothing was deleted — put it back any time."
+        } else {
+            errorMessage = o.note
+        }
+    }
+
+    func restore(_ record: QuarantineRecord) {
+        guard !busy else { return }
+        let o = Quarantine.restore(id: record.id, dataDir: dataDir)
+        refreshQuarantine()
+        if o.ok { message = "Back where it was: " + record.name } else { errorMessage = o.note }
+    }
+
+    func refreshQuarantine() {
+        fileQuarantine = Quarantine.records(dataDir: dataDir)
     }
 
     // MARK: report
