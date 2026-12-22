@@ -134,7 +134,12 @@ final class AppModel: ObservableObject {
     }
 
     func toggleCustom(_ id: String) {
-        if customSelection.contains(id) { customSelection.remove(id) } else { customSelection.insert(id) }
+        setCustom(id, on: !customSelection.contains(id))
+    }
+
+    /// A checkbox reports the value it wants, so take it rather than flipping.
+    func setCustom(_ id: String, on: Bool) {
+        if on { customSelection.insert(id) } else { customSelection.remove(id) }
         rebuildPlan()
     }
 

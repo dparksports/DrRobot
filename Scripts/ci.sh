@@ -1,10 +1,8 @@
 #!/bin/bash
-# Local CI: build, selftest, assemble release artifacts.
+# Local CI: build, selftest, assemble release artifacts — the CLI zip and the app zip.
 #
-# With Xcode: also the native app bundle (dist/DrRobot-<ver>-macOS-arm64.zip).
-# Without Xcode: the CLI zip only — the SwiftUI GUI's macro plugin ships only
-# with Xcode (see App/Package.swift). Capability is detected by looking for that
-# plugin, not by guessing at an Xcode path.
+# The SwiftUI app builds with the bare Command Line Tools; no Xcode detection.
+# If the app build ever fails, the CLI is still released and the failure is loud.
 #
 # Run: Scripts/ci.sh
 set -euo pipefail
@@ -14,19 +12,12 @@ cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/.*public static let current = "\(.*\)".*/\1/p' Sources/DrRobotCore/Version.swift | head -1)
 [ -n "$VERSION" ] || { echo "could not read version from Version.swift"; exit 1; }
 
-APP_CAPABLE=false
-CANDIDATES=("/Applications/Xcode.app/Contents/Developer"
-            "/Applications/Xcode-beta.app/Contents/Developer"
-            "$HOME/Applications/Xcode.app/Contents/Developer"
-            "${DEVELOPER_DIR:-}")
-for d in "${CANDIDATES[@]}"; do
-  [ -n "$d" ] && [ -d "$d" ] || continue
-  if [ -n "$(find "$d" -maxdepth 9 -iname 'SwiftUIMacros*' -print -quit 2>/dev/null)" ]; then
-    export DEVELOPER_DIR="$d"
-    APP_CAPABLE=true
-    break
-  fi
-done
+# Guard the no-Xcode build: a bare @State resolves to a macro whose plugin ships
+# only with Xcode. @PlainState (Sources/DrRobotApp/PlainState.swift) is the way.
+if grep -rE '@State([^A-Za-z]|$)' Sources/DrRobotApp --include='*.swift' | grep -v 'PlainState.swift'; then
+  echo "ERROR: bare @State in DrRobotApp — use @PlainState so the app builds without Xcode."
+  exit 1
+fi
 
 mkdir -p dist
 
@@ -75,17 +66,15 @@ rm -rf "$STAGE"
 ls -lah "$CLI_ART"
 echo "CLI artifact ready: $CLI_ART"
 
-if $APP_CAPABLE; then
-  echo "== Xcode found — building the native app =="
-  Scripts/make_app.sh
+echo "== release build (app) + bundle =="
+if swift build -c release --product DrRobotApp && Scripts/make_app.sh; then
   APP_ART="dist/DrRobot-${VERSION}-macOS-arm64.zip"
   rm -f "$APP_ART"
   ditto -c -k --sequesterRsrc --keepParent "dist/DrRobot.app" "$APP_ART"
   ls -lah "$APP_ART"
   echo "App artifact ready: $APP_ART"
 else
-  echo "== no Xcode (no SwiftUI macro plugin) — CLI-only release =="
-  echo "   The native GUI under App/ needs Xcode to build."
+  echo "WARNING: the app build failed — this release ships the CLI only."
 fi
 
 echo

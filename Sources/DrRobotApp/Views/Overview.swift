@@ -55,15 +55,17 @@ struct OverviewView: View {
                 if let s = c.storage {
                     fact("Storage", String(format: "%@ free of %@ (%.0f%% used)", fmtBytes(s.freeBytes), fmtBytes(s.totalBytes), s.usedFraction * 100))
                 }
-                if let b = c.battery {
-                    let level = b.level.map { "\($0)%" } ?? "?"
-                    var text = "\(level) · health \(b.health.isEmpty ? "unknown" : b.health)"
-                    if let t = b.temperatureC { text += String(format: " · %.1f°C", t) }
-                    fact("Battery", text)
-                }
+                if let b = c.battery { fact("Battery", batteryText(b)) }
                 fact("Checked", fmtDate(c.startedAt) + " · \(c.full ? "full" : "quick") check")
             }
         }
+    }
+
+    func batteryText(_ b: BatteryInfo) -> String {
+        let level = b.level.map { "\($0)%" } ?? "?"
+        var text = "\(level) · health \(b.health.isEmpty ? "unknown" : b.health)"
+        if let t = b.temperatureC { text += String(format: " · %.1f°C", t) }
+        return text
     }
 
     func scoreCard(_ c: Checkup) -> some View {
@@ -89,7 +91,22 @@ struct OverviewView: View {
     }
 
     func changesCard(_ d: LedgerDiff) -> some View {
-        Card(title: "Since the last checkup") {
+        // Nothing to compare with yet — listing every finding as "new" would only repeat the card below.
+        let first = !d.new.isEmpty && d.persisting.isEmpty && d.resolved.isEmpty
+            && d.regressed.isEmpty && d.reopened.isEmpty
+        return Card(title: first ? "First checkup of this phone" : "Since the last checkup") {
+            if first {
+                Text("Nothing to compare it with yet. From the next check on, this is where Dr Robot shows what is new, what went away and what came back.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                changesList(d)
+            }
+        }
+    }
+
+    func changesList(_ d: LedgerDiff) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text(d.summary).font(.headline)
             ForEach(d.alerts, id: \.id) { i in
                 HStack(alignment: .top, spacing: 8) {
@@ -180,7 +197,7 @@ struct FindingsView: View {
 struct FindingRow: View {
     @EnvironmentObject var model: AppModel
     let finding: Finding
-    @State private var open = false
+    @PlainState private var open = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $open) {
@@ -201,6 +218,7 @@ struct FindingRow: View {
                     Divider()
                     HStack(alignment: .top, spacing: 10) {
                         FixSummary(fix: fix)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if let pkg = fix.openPackage {
                             Button("Open on phone") { Task { await model.openAppInfo(pkg) } }
                                 .disabled(!model.ready || model.busy)

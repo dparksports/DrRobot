@@ -6,8 +6,8 @@ import DrRobotCore
 /// what the user does on the phone.
 struct FixView: View {
     @EnvironmentObject var model: AppModel
-    @State private var confirmGroup: [Fix]? = nil
-    @State private var confirmFix: Fix? = nil
+    @PlainState private var confirmGroup: [Fix]? = nil
+    @PlainState private var confirmFix: Fix? = nil
 
     var body: some View {
         Page("Fix issues") {
@@ -22,11 +22,10 @@ struct FixView: View {
                 modeCard
                 if !model.outcomes.isEmpty { resultsCard }
                 if let plan = model.plan {
-                    if plan.executable.isEmpty && plan.manual.isEmpty {
+                    let manual = manualFixes(plan)
+                    if plan.executable.isEmpty && manual.isEmpty {
                         Card {
-                            Text(c.findings.isEmpty
-                                 ? "Nothing to fix — the checkup found no issues."
-                                 : "Nothing Dr Robot can fix in this mode. The Findings tab explains what you can do yourself.")
+                            Text(emptyMessage(model.mode, c.findings.isEmpty))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -34,8 +33,8 @@ struct FixView: View {
                     groupCard("Runs automatically", plan.automatic, runAll: true,
                               intro: "One confirmation covers all of these.")
                     groupCard("Needs your OK", plan.needsOK, runAll: false,
-                              intro: "Each of these changes what one app can do. Review them one at a time.")
-                    manualCard(plan.manual)
+                              intro: "Each of these changes what one app can do, so they wait for your OK one at a time. After running, each has an Undo button.")
+                    manualCard(manual)
                     if !plan.skipped.isEmpty && model.mode != .custom { skippedCard(plan.skipped) }
                 }
             } else {
@@ -106,6 +105,20 @@ struct FixView: View {
         }
     }
 
+    /// What only the user can do on the phone. In Custom mode these are not
+    /// tickable, so the plan files them under `skipped` — they are shown either way.
+    func manualFixes(_ plan: FixPlan) -> [Fix] {
+        var seen = Set<String>()
+        return (plan.manual + plan.skipped).filter { $0.cls == .manual && seen.insert($0.id).inserted }
+    }
+
+    func emptyMessage(_ mode: FixMode, _ nothingFound: Bool) -> String {
+        if mode == .custom { return "Nothing is ticked yet — choose the changes you want from the list below." }
+        return nothingFound
+            ? "Nothing to fix — the checkup found no issues."
+            : "Nothing Dr Robot can fix in this mode. The Findings tab explains what you can do yourself."
+    }
+
     func manualCard(_ fixes: [Fix]) -> some View {
         Group {
             if !fixes.isEmpty {
@@ -116,8 +129,9 @@ struct FixView: View {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(fix.title).font(.headline)
-                                FixSummary(fix: fix)
+                                FixSummary(fix: fix, showClass: false, showUndoNote: false)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             if let pkg = fix.openPackage {
                                 Button("Open on phone") { Task { await model.openAppInfo(pkg) } }
                                     .disabled(!model.ready || model.busy)
@@ -130,13 +144,15 @@ struct FixView: View {
     }
 
     var customList: some View {
-        let all = (model.plan?.skipped ?? []) + (model.plan?.executable ?? []) + (model.plan?.manual ?? [])
+        // "Do it yourself" steps are not listed: Dr Robot cannot run them, so a tick would do nothing.
+        let all = ((model.plan?.skipped ?? []) + (model.plan?.executable ?? [])).filter { $0.cls != .manual }
         return Card(title: "Choose what to run (\(model.customSelection.count) selected)") {
             Text("Tick exactly the changes you want. Anything that cannot be undone still asks separately.")
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(all) { fix in
+                // Takes the value the checkbox reports; flipping blindly can undo the tick.
                 Toggle(isOn: Binding(get: { model.customSelection.contains(fix.id) },
-                                     set: { _ in model.toggleCustom(fix.id) })) {
+                                     set: { model.setCustom(fix.id, on: $0) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
                             Text(fix.title).fontWeight(.medium)
@@ -206,9 +222,10 @@ struct FixActionRow: View {
     let confirm: (Fix) -> Void
 
     var body: some View {
+        // The card title already says the class, and "Last run" holds the Undo button.
         VStack(alignment: .leading, spacing: 4) {
             Text(fix.title).font(.headline)
-            FixSummary(fix: fix)
+            FixSummary(fix: fix, showClass: false, showUndoNote: false)
             if model.mode.confirmation(for: fix.cls) == .each {
                 Button(fix.cls == .irreversible ? "Review and run…" : "Review and run") { confirm(fix) }
                     .disabled(model.busy || !model.ready || model.isManaged)
@@ -222,10 +239,10 @@ struct FixActionRow: View {
 /// turned off or removed; everything is restorable from the history below.
 struct DebloatView: View {
     @EnvironmentObject var model: AppModel
-    @State private var selected: Set<String> = []
-    @State private var action: DebloatAction = .disable
-    @State private var confirm: [Fix] = []
-    @State private var seeded = false
+    @PlainState private var selected: Set<String> = []
+    @PlainState private var action: DebloatAction = .disable
+    @PlainState private var confirm: [Fix] = []
+    @PlainState private var seeded = false
 
     var matches: [AndroidPackage] { BloatProfile.matches(in: model.checkup?.packages ?? []) }
 

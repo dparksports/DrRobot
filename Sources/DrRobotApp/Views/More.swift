@@ -4,7 +4,7 @@ import DrRobotCore
 
 struct MalwareView: View {
     @EnvironmentObject var model: AppModel
-    @State private var confirm: AppRisk? = nil
+    @PlainState private var confirm: AppRisk? = nil
 
     var body: some View {
         Page("Malware") {
@@ -98,7 +98,7 @@ struct MalwareView: View {
 
 struct IssuesView: View {
     @EnvironmentObject var model: AppModel
-    @State private var showAll = false
+    @PlainState private var showAll = false
 
     var shown: [Issue] {
         let all = model.issues

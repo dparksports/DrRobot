@@ -19,6 +19,12 @@ jobs:
       - name: Build (engine + CLI)
         run: swift build --product DrRobot
 
+      - name: Build (app)
+        run: swift build --product DrRobotApp
+
+      - name: Bundle app
+        run: Scripts/make_app.sh
+
       - name: Selftest
         run: .build/debug/DrRobot selftest
 

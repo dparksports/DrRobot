@@ -1,17 +1,18 @@
 #!/bin/bash
-# Assembles a double-clickable DrRobot.app from the SwiftUI package under App/.
-# Requires Xcode (SwiftUI's macro plugin). Run by Scripts/ci.sh, or directly:
+# Assembles a double-clickable DrRobot.app from the root SwiftPM package.
+# The app builds with the bare Command Line Tools — no Xcode needed (see
+# Sources/DrRobotApp/PlainState.swift for why). Run by Scripts/ci.sh, or directly:
 #   Scripts/make_app.sh        → dist/DrRobot.app
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "Building the app (release)…"
-( cd App && swift build -c release --product DrRobotApp )
+swift build -c release --product DrRobotApp
 
 APP="dist/DrRobot.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "App/.build/release/DrRobotApp" "$APP/Contents/MacOS/DrRobot"
+cp ".build/release/DrRobotApp" "$APP/Contents/MacOS/DrRobot"
 
 if [ ! -f "Resources/AppIcon.icns" ]; then
   echo "Rendering icon…"
@@ -31,18 +32,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>              <string>Dr Robot</string>
-	<key>CFBundleDisplayName</string>   	<string>Dr Robot</string>
-	<key>CFBundleIdentifier</string>     <string>local.drrobot.app</string>
+	<key>CFBundleDisplayName</key>      <string>Dr Robot</string>
+	<key>CFBundleIdentifier</key>        <string>local.drrobot.app</string>
 	<key>CFBundleVersion</key>           <string>$VERSION</string>
-	<key>CFBundleShortVersionString</string><string>${VERSION%%.*}.$(echo "$VERSION" | cut -d. -f2-3)</string>
-	<key>CFBundleExecutable</string>     <string>DrRobot</string>
-	<key>CFBundlePackageType</string>    <string>APPL</string>
-	<key>CFBundleDevelopmentRegion</string><string>en</string>
-	<key>LSMinimumSystemVersion</string> <string>13.0</string>
-	<key>LSApplicationCategoryType</string><string>public.app-category.utilities</string>
-	<key>NSHighResolutionCapable</string> <true/>
+	<key>CFBundleShortVersionString</key><string>${VERSION%%.*}.$(echo "$VERSION" | cut -d. -f2-3)</string>
+	<key>CFBundleExecutable</key>        <string>DrRobot</string>
+	<key>CFBundlePackageType</key>       <string>APPL</string>
+	<key>CFBundleDevelopmentRegion</key> <string>en</string>
+	<key>LSMinimumSystemVersion</key>    <string>13.0</string>
+	<key>LSApplicationCategoryType</key> <string>public.app-category.utilities</string>
+	<key>NSHighResolutionCapable</key>   <true/>
 	<key>CFBundleIconFile</key>          <string>AppIcon</string>
-	<key>NSHumanReadableCopyright</string><string>Local-only Android device doctor. Use only on phones you own or are authorized to fix.</string>
+	<key>NSHumanReadableCopyright</key><string>Local-only Android device doctor. Use only on phones you own or are authorized to fix.</string>
 </dict>
 </plist>
 PLIST

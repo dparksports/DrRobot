@@ -54,6 +54,11 @@ struct Page<Content: View>: View {
     let title: String
     @ViewBuilder var content: () -> Content
 
+    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.content = content
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -110,6 +115,8 @@ struct SetupRow: View {
 struct FixSummary: View {
     let fix: Fix
     var showClass: Bool = true
+    /// The "can be undone" line; off where the surrounding card already says it once.
+    var showUndoNote: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -128,7 +135,7 @@ struct FixSummary: View {
             if fix.cls == .irreversible {
                 Label("This cannot be undone.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.semibold)).foregroundStyle(.red)
-            } else if !fix.undo.isEmpty {
+            } else if showUndoNote && !fix.undo.isEmpty {
                 Text("Can be undone from the Issues tab.").font(.caption).foregroundStyle(.secondary)
             }
             if !fix.steps.isEmpty {

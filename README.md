@@ -5,7 +5,7 @@ The Android device doctor. Connect a phone over USB and Dr Robot reads it, expla
 Built on Google's `adb`. No root needed. Nothing is installed on the phone. Nothing is uploaded.
 
 - **Dr Robot CLI** — `checkup`, `fix`, `debloat`, `malware`, `issues`, `report`, `watch`. Builds anywhere Swift builds.
-- **Dr Robot.app** — the native app for non-technical users, under `App/`. ⚠️ **Source complete, not yet compiled.** SwiftUI's property wrappers are macros whose plugin ships only with Xcode, and this Mac has only the Command Line Tools. `Scripts/ci.sh` builds and bundles the app automatically once Xcode is installed.
+- **Dr Robot.app** — the native app for non-technical users, at `Sources/DrRobotApp`. It builds with the bare Command Line Tools — no Xcode needed: SwiftUI's `State` is declared twice in current SDKs (a macro whose plugin ships only with Xcode, and the classic property wrapper), and the `@PlainState` typealias in `PlainState.swift` steers the code to the wrapper.
 
 ## What it does
 
@@ -97,18 +97,21 @@ data/
 
 ```bash
 swift build --product DrRobot      # engine + CLI
+swift build --product DrRobotApp   # the native app — same package, no Xcode needed
 .build/debug/DrRobot demo          # the whole flow on a simulated phone — see the output with no device
 .build/debug/DrRobot selftest      # 150 offline checks: parsers, stores, modes, whole engine on a fake phone
-Scripts/ci.sh                      # build + selftest + release artifacts in dist/
+Scripts/ci.sh                      # build + selftest + release artifacts in dist/ (CLI zip and DrRobot.app zip)
 ```
 
 Zero third-party dependencies; Foundation only for the engine.
 
 The selftests run the whole engine — mutations included — against an in-memory fake phone (`Testing/FakeAdb.swift`) that speaks exactly the command contract Dr Robot issues: consent gating, record-before-execute, verify-after, undo, the audit log, the managed-device refusal, and the guarantee that a checkup never issues a mutating command — even with modify consent on file. `DrRobot demo` runs the same simulated phone through the real CLI, so every screen of output can be seen without a device. Pass `--fixtures <dir>` to also parse real `dumpsys_*` captures in place; nothing is copied into the repo.
 
-### The native app (`App/`)
+### The native app (`Sources/DrRobotApp`)
 
-A separate SwiftPM package because it cannot be built by the bare Command Line Tools. With Xcode installed, `Scripts/ci.sh` builds it and ships `dist/DrRobot-<version>-macOS-arm64.zip`. It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history and the report.
+Part of the root package, and it builds without Xcode. Current SDKs declare SwiftUI's `State` twice — as a macro whose implementation lives in Xcode's `SwiftUIMacros` plugin, and as the classic property wrapper — and the compiler prefers the macro. A typealias can only name the type, so `@PlainState` (in `PlainState.swift`) resolves to the wrapper, which behaves the same at run time and needs no plugin. `Scripts/ci.sh` fails the build if a bare `@State` slips back in. `Scripts/make_app.sh` bundles the release binary as `dist/DrRobot.app` — icon rendered by `Scripts/make_icon.swift`, ad-hoc signed, not sandboxed (it must run `adb`).
+
+It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history and the report. Every screen was rendered off-screen against the simulated phone and reviewed before release.
 
 ## Verification status
 
@@ -119,7 +122,8 @@ A separate SwiftPM package because it cannot be built by the bare Command Line T
 | Live end-to-end checkup on the S24 Ultra | **Pending** — the phone was unplugged before the first full run |
 | Output formats not present in the captures | **Tolerant, not yet confirmed live**: `pm list packages -f -i -U` suffix order, `cmd appops query-op`, `dumpsys thermalservice`, `dumpsys battery`, `cmd package query-activities --brief`, `dumpsys vpn_management`. A missing source degrades to a note, never a failure. |
 | Mutation path | Verified against the fake phone only. **Never yet run against a real device.** |
-| Native app | Source drafted and syntax-checked; **not compiled** (needs Xcode) |
+| Native app | Compiled with the bare Command Line Tools; every screen rendered off-screen against the simulated phone and reviewed |
+| Re-proposing background restrictions | **Known gap** — the alarm/job/battery rules do not yet check whether an app is already background-restricted, so the same fix can be offered again after it is applied. The guard (`cmd appops query-op`) needs live output to confirm its format; pending a connected phone. |
 
 ## Relationship to DataHog
 

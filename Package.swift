@@ -2,7 +2,7 @@
 // Dr Robot — Android device doctor: checkup, fixes, debloat, malware, issue ledger.
 //   DrRobotCore : shared engine (Foundation only, zero third-party dependencies)
 //   DrRobot     : CLI + selftests
-//   The SwiftUI GUI is its own package under App/ — it needs Xcode; see App/Package.swift
+//   DrRobotApp : the native SwiftUI app (builds with the bare Command Line Tools)
 import PackageDescription
 
 let package = Package(
@@ -11,5 +11,6 @@ let package = Package(
     targets: [
         .target(name: "DrRobotCore", path: "Sources/DrRobotCore"),
         .executableTarget(name: "DrRobot", dependencies: ["DrRobotCore"], path: "Sources/DrRobot"),
+        .executableTarget(name: "DrRobotApp", dependencies: ["DrRobotCore"], path: "Sources/DrRobotApp"),
     ]
 )
