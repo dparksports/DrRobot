@@ -23,7 +23,12 @@ mkdir -p dist
 
 echo "== debug build (CLI) + selftest =="
 swift build --product DrRobot
-.build/debug/DrRobot selftest
+# The selftest is hermetic by design (temporary folders only). Pointing its home folder at a
+# throwaway directory is the second lock: a regressing test still cannot reach a real Downloads.
+# CFFIXED_USER_HOME is what NSHomeDirectory() follows on macOS; HOME alone is not enough.
+FAKE_HOME=$(mktemp -d)
+trap 'rm -rf "$FAKE_HOME"' EXIT
+HOME="$FAKE_HOME" CFFIXED_USER_HOME="$FAKE_HOME" .build/debug/DrRobot selftest
 
 echo "== release build (CLI) =="
 swift build -c release --product DrRobot
@@ -35,7 +40,7 @@ cp ".build/release/DrRobot" "$STAGE/DrRobot"
 chmod +x "$STAGE/DrRobot"
 codesign --force --sign - "$STAGE/DrRobot" 2>/dev/null || true
 cat > "$STAGE/README.txt" <<EOF
-Dr Robot ${VERSION} — Android device doctor, CLI (macOS, Apple Silicon)
+Dr Robot ${VERSION} — Android device doctor and file check for this Mac, CLI (macOS, Apple Silicon)
 
 Install:
   mkdir -p ~/bin && cp DrRobot ~/bin/ && chmod +x ~/bin/DrRobot
@@ -55,9 +60,15 @@ Quick start:
   ./DrRobot debloat                       # preloaded apps to turn off
   ./DrRobot malware · issues · report     # the other views
 
+Files on this Mac (no phone needed — not an antivirus, nothing is uploaded):
+  ./DrRobot files --consent                # Downloads, Documents, Desktop + what starts automatically
+  ./DrRobot files --quarantine <id>        # move one flagged file out of the way; --restore <id> puts it back
+  ./DrRobot quarantine                     # what is in quarantine, and how to put it back
+
 Everything stays on this Mac; nothing is uploaded. By default Dr Robot only
-reads. It changes a phone only after you allow it, and explains every change.
-Use it on phones you own or have been asked to fix.
+reads. It changes a phone only after you allow it, moves a file only when you
+name that file, and explains every change. Use it on phones you own or have
+been asked to fix.
 EOF
 CLI_ART="dist/DrRobot-${VERSION}-cli-macos-arm64.zip"
 rm -f "$CLI_ART"

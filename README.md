@@ -1,10 +1,10 @@
 # Dr Robot
 
-The Android device doctor. Connect a phone over USB and Dr Robot reads it, explains what is wrong in plain words, fixes what it safely can, turns off or removes preloaded bloat, flags apps that behave like malware, and remembers every issue across checkups.
+The Android device doctor. Connect a phone over USB and Dr Robot reads it, explains what is wrong in plain words, fixes what it safely can, turns off or removes preloaded bloat, flags apps that behave like malware, and remembers every issue across checkups. It also checks the files on this Mac — Downloads, Documents, Desktop, or any folder — for files that are not what they claim to be, and what is set to start automatically.
 
 Built on Google's `adb`. No root needed. Nothing is installed on the phone. Nothing is uploaded.
 
-- **Dr Robot CLI** — `checkup`, `fix`, `debloat`, `malware`, `issues`, `report`, `watch`. Builds anywhere Swift builds.
+- **Dr Robot CLI** — `checkup`, `fix`, `debloat`, `malware`, `issues`, `report`, `watch`, `files`. Builds anywhere Swift builds.
 - **Dr Robot.app** — the native app for non-technical users, at `Sources/DrRobotApp`. It builds with the bare Command Line Tools — no Xcode needed: SwiftUI's `State` is declared twice in current SDKs (a macro whose plugin ships only with Xcode, and the classic property wrapper), and the `@PlainState` typealias in `PlainState.swift` steers the code to the wrapper.
 
 ## What it does
@@ -18,6 +18,8 @@ Built on Google's `adb`. No root needed. Nothing is installed on the phone. Noth
 | **Fix modes** | **Diagnose only · Careful · Recommended · Aggressive · Custom** — the user picks | `Fixes/Fixes.swift` |
 | **Debloat** | Per-OEM profiles (Samsung One UI, Google extras, budget-carrier) built from a device census; turn off or remove for the user; everything restorable | `Debloat/` |
 | **Malware** | Every user-installed app scored on the rights it holds; unseen-by-design scope stated plainly | `Malware/Indicators.swift` |
+| **Files** | 12 rules on the files in Downloads, Documents and Desktop (or folders you name): what each file really is versus what its name says, documents that run code when opened, scripts with dangerous commands, configuration profiles, archives that hold programs, Android app files and the rights they ask for — plus what is set to start automatically | `FileScan/` |
+| **Quarantine** | A flagged file is moved out of the way only when you name it; the way back is written down before it moves; nothing is ever deleted; restoring never overwrites | `FileScan/Quarantine.swift` |
 | **Issue ledger** | Each finding tracked per phone: first/last seen, open / fixed / went away / dismissed, alerts when something serious comes back | `Issues/IssueStore.swift` |
 | **Reports** | Markdown per checkup; redacted copy for sharing | `Report.swift` |
 | **Audit** | Every command run on a phone, to change it or undo a change, appended to a log | `Fixes/Executor.swift` |
@@ -41,6 +43,7 @@ Safety floors that no mode crosses: packages in the `neverTouch` set are never o
 - **"Fix any issue"** means a library of precise recipes for the common classes of trouble — low memory, battery drain from a background app, full storage, repeat crashes, risky permissions, preloads, a missed security update, a core app another tool disabled. Anything outside it gets *"no safe automatic fix"* plus the steps to do it by hand. Dr Robot never guesses.
 - **"Clean malware"** means user-installed apps and the ways they persist: device-administrator rights, accessibility services, overlays, sideloaded apps with sensitive permissions. A firmware-level implant cannot be seen or removed without root; the report says so rather than declaring the phone clean.
 - Dr Robot works only as the `adb` shell user (uid 2000) and only on user 0. A phone managed by an organization (device owner) is diagnosed but never changed.
+- **The file check is not an antivirus.** There are no vendor signatures and no cloud lookup. It catches what hurts non-technical users most: a program named like a photo or document; a document with macros or one that fetches something when opened; a script that downloads and runs, or asks for the administrator password; a configuration profile that installs a root certificate; an app or installer Apple's own Gatekeeper would not vouch for, or that carries no download flag; an archive with a program inside; a startup item that runs a hidden script. A clean result means *"nothing suspicious by these checks"*, never *"no malware"*. Encrypted or exotic archives (7z, RAR) are reported as could-not-be-checked, not passed. Files on the phone are not checked yet.
 
 ## Quick start
 
@@ -63,7 +66,15 @@ DrRobot malware                   # which apps hold worrying rights
 DrRobot issues                    # the issue ledger
 DrRobot report --redact --out report.md
 DrRobot watch                     # re-check whenever a phone connects
+
+DrRobot files --consent           # Downloads, Documents, Desktop + what starts automatically (changes nothing)
+DrRobot files --folder ~/Projects --no-defaults
+DrRobot files --quarantine <id>   # move one flagged file out of the way — the id names that file
+DrRobot files --restore <id>      # put it back exactly where it was
+DrRobot quarantine                # what is in quarantine, and how to put it back
 ```
+
+The file check needs no phone. macOS itself asks once for permission to read each folder; a folder that is not granted is listed as could-not-be-checked, with where to allow it. Run without `--consent`, `DrRobot files` prints what the check reads and how to allow it, and exits with code `4`.
 
 `DrRobot help` lists everything. Exit codes: `0` ok · `1` failed · `2` usage · `3` no phone · `4` consent needed.
 
@@ -75,11 +86,15 @@ DrRobot watch                     # re-check whenever a phone connects
 - **Record before execute.** The reverse of every change is on disk before the first command runs.
 - **Verify after.** Each change is checked on the phone (`pm list packages`, `appops get`, `settings get`), and reported as "could not be confirmed" when it did not take.
 - **User 0 only.** Work-profile apps are never touched.
+- **Files are never deleted, never opened, never run.** The only change Dr Robot makes on this Mac is moving one named file into its own quarantine folder, recorded before it moves. Restore puts it back with its permissions and never overwrites. The fix modes do not apply here: every move asks.
+- **Only your own startup items can be moved.** Ones that belong to the system are explained with the steps to take by hand, because removing them needs an administrator.
 - Only use it on a phone you own or have been asked to fix.
 
 ## Privacy
 
 Everything stays in the data directory (`~/Library/Application Support/DrRobot`, owner-only permissions; `--data-dir` to change it). There is no telemetry and no network use at all in the CLI. The only identifier collected is the phone's serial number; `--redact` masks it in reports. Raw captures are never written into the repository. Settings are read from an allow-list of keys — never a dump.
+
+File names are personal too, so file scans get their own permission (`DrRobot consent --files`), stay in the data directory, and show the home folder as `~` in every report.
 
 ## Where things live
 
@@ -90,7 +105,12 @@ data/
   debloat_history.json             what was turned off or removed, with how to restore
   audit.jsonl                      every command run on a phone
   reports/                         one Markdown report per checkup
-  .consent · .modify_consent       the two permissions
+  sessions/files/mac/<timestamp>/  one file scan, with the startup items checked
+  quarantine/mac/<timestamp>/      files moved out of the way, exactly as they were
+  quarantine/records.json          what was moved, from where, and how to put it back
+  issues/mac.json                  the ledger for this Mac's files
+  .consent · .modify_consent       the two permissions for phones
+  .files_consent                   the permission to read files on this Mac
 ```
 
 ## Development
@@ -98,8 +118,8 @@ data/
 ```bash
 swift build --product DrRobot      # engine + CLI
 swift build --product DrRobotApp   # the native app — same package, no Xcode needed
-.build/debug/DrRobot demo          # the whole flow on a simulated phone — see the output with no device
-.build/debug/DrRobot selftest      # 150 offline checks: parsers, stores, modes, whole engine on a fake phone
+.build/debug/DrRobot demo          # the whole flow on a simulated phone and a made-up sample folder — no device needed
+.build/debug/DrRobot selftest      # 273 offline checks: parsers, stores, modes, whole engine on a fake phone, the file check
 Scripts/ci.sh                      # build + selftest + release artifacts in dist/ (CLI zip and DrRobot.app zip)
 ```
 
@@ -107,17 +127,22 @@ Zero third-party dependencies; Foundation only for the engine.
 
 The selftests run the whole engine — mutations included — against an in-memory fake phone (`Testing/FakeAdb.swift`) that speaks exactly the command contract Dr Robot issues: consent gating, record-before-execute, verify-after, undo, the audit log, the managed-device refusal, and the guarantee that a checkup never issues a mutating command — even with modify consent on file. `DrRobot demo` runs the same simulated phone through the real CLI, so every screen of output can be seen without a device. Pass `--fixtures <dir>` to also parse real `dumpsys_*` captures in place; nothing is copied into the repo.
 
+The file check is tested the same way: 123 checks on purpose-built sample files written to a temporary folder at test time — a program named like a photo, a document with macros, a PDF with JavaScript, a script that downloads and runs, a root-certificate profile, a LaunchAgent that runs a hidden script. Nothing there is real malware, no sample enters the repository, and no test reads a real person's folder. `Scripts/ci.sh` also points the selftest's home folder at a throwaway directory, so a regressing test cannot reach anyone's Downloads.
+
 ### The native app (`Sources/DrRobotApp`)
 
 Part of the root package, and it builds without Xcode. Current SDKs declare SwiftUI's `State` twice — as a macro whose implementation lives in Xcode's `SwiftUIMacros` plugin, and as the classic property wrapper — and the compiler prefers the macro. A typealias can only name the type, so `@PlainState` (in `PlainState.swift`) resolves to the wrapper, which behaves the same at run time and needs no plugin. `Scripts/ci.sh` fails the build if a bare `@State` slips back in. `Scripts/make_app.sh` bundles the release binary as `dist/DrRobot.app` — icon rendered by `Scripts/make_icon.swift`, ad-hoc signed, not sandboxed (it must run `adb`).
 
-It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history and the report. Every screen was rendered off-screen against the simulated phone and reviewed before release.
+It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history and the report. Every screen was rendered off-screen against the simulated phone and reviewed before release. The file check is in the CLI only for now; its screen is the next release.
 
 ## Verification status
 
 | Area | Status |
 |---|---|
-| Engine + CLI, offline | 150/150 selftest checks; `DrRobot demo` renders the whole CLI flow on a simulated phone |
+| Engine + CLI, offline | 273/273 selftest checks (one more runs only with `--fixtures`); `DrRobot demo` renders the whole CLI flow on a simulated phone and a made-up sample folder |
+| File check (this Mac) | Engine, CLI, quarantine and restore verified offline on purpose-built samples (123 checks): what each file really is, name tricks, documents that run code, scripts, profiles, archives, Android app files, startup items, the permission gate, quarantine → restore round trips, the audit log, the ledger. **Not an antivirus.** |
+| File check on real folders | **Not yet run — by design.** No scan of anyone's real Downloads, Documents or Desktop has been made as part of development; the first one waits for that person's go-ahead. |
+| File check in the native app · files on the phone | Not in this release. The Files screen and the phone source over USB are the next two releases; the phone side is verified on a connected S24 Ultra first. |
 | Parsers against real phone output | 9/9 checks on captures from a Galaxy S24 Ultra (SM-S928U1, One UI on Android 17): device policy, batterystats, alarms, jobscheduler, notification listeners, connectivity, drop box, crash buffer |
 | Live end-to-end checkup on the S24 Ultra | **Pending** — the phone was unplugged before the first full run |
 | Output formats not present in the captures | **Tolerant, not yet confirmed live**: `pm list packages -f -i -U` suffix order, `cmd appops query-op`, `dumpsys thermalservice`, `dumpsys battery`, `cmd package query-activities --brief`, `dumpsys vpn_management`. A missing source degrades to a note, never a failure. |

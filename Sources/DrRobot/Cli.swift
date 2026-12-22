@@ -7,15 +7,16 @@ struct Cli {
 
     static let optionsWithValue: Set<String> = [
         "--serial", "--data-dir", "--mode", "--action", "--only", "--skip", "--yes",
-        "--interval", "--package", "--out", "--fixtures",
+        "--interval", "--package", "--out", "--fixtures", "--folder", "--quarantine", "--restore",
     ]
     static let knownFlags: Set<String> = [
         "--full", "--quick", "--apply", "--consent", "--redact", "--all", "--open",
-        "--cautious", "--modify", "--revoke",
+        "--cautious", "--modify", "--revoke", "--files", "--revoke-files",
+        "--no-defaults", "--no-mount", "--no-startup",
     ]
 
     static let usage = """
-    Dr Robot \(AppVersion.current) — Android device doctor (over adb, no root)
+    Dr Robot \(AppVersion.current) — Android device doctor (over adb, no root), plus a file check for this Mac
 
     USAGE: DrRobot <command> [options]
 
@@ -30,8 +31,12 @@ struct Cli {
       malware                 Risk review of user-installed apps
       issues [--open|--all]   The issue ledger for a phone
       watch [--interval S]    Re-check whenever a phone connects (Ctrl-C to stop)
+      files [--folder DIR]    Check Downloads, Documents and Desktop for risky files (changes nothing)
+      files --quarantine ID   Move a flagged file out of the way; --restore ID puts it back (nothing is deleted)
+      quarantine              What is in quarantine, and how to put it back
       consent --modify        Allow Dr Robot to change phones (remembered); --revoke to withdraw
-      demo                    The whole flow on a simulated phone — see the output with no device
+      consent --files         Allow Dr Robot to check files on this Mac (remembered); --revoke-files to withdraw
+      demo                    The whole flow on a simulated phone and a sample folder — see the output with no device
       selftest                Run the offline test suite
       help, --help            This text
       --version               Print the version
@@ -52,14 +57,18 @@ struct Cli {
       --only a,b / --skip a,b Restrict to / exclude fix ids (categories for debloat)
       --action disable|uninstall  Debloat action (default: disable; aggressive: uninstall)
       --cautious              Include the "think first" preloads in a debloat
+      --folder DIR[,DIR]      Folders to check in addition to Downloads, Documents and Desktop
+      --no-defaults           Check only the folders named with --folder
+      --no-mount              Do not look inside disk images; --no-startup skips the startup-items check
       --redact                Mask the phone's serial in the report
       --data-dir DIR          Where Dr Robot keeps sessions, the ledger and logs
                               (default: ~/Library/Application Support/DrRobot)
 
     EXIT CODES  0 ok · 1 failed · 2 usage · 3 no phone · 4 consent needed
 
-    Dr Robot only reads by default, never uploads anything, and only changes a
-    phone after you allow it. Use it on phones you own or have been asked to fix.
+    Dr Robot only reads by default, never uploads anything, changes a phone only
+    after you allow it, and moves a file only when you name that file. Use it on
+    phones you own or have been asked to fix.
     """
 
     // MARK: entry
@@ -73,6 +82,8 @@ struct Cli {
             print("Dr Robot \(AppVersion.current)")
             return 0
         }
+        // `DrRobot files --help` reads the same text as `DrRobot help`.
+        if arguments.dropFirst().contains("--help") { print(Cli.usage); return 0 }
         let command = arguments[0]
         let a = Args(Array(arguments.dropFirst()), optionsWithValue: Cli.optionsWithValue)
         if !a.unknown.isEmpty {
@@ -90,6 +101,8 @@ struct Cli {
         case "issues": return issues(a)
         case "watch": return await watch(a)
         case "consent": return consent(a)
+        case "files": return await files(a)
+        case "quarantine": return quarantineList(a)
         case "demo": return await demo(a)
         case "selftest": return await SelfTest.run(fixturesDir: a.value("--fixtures"))
         default:
@@ -460,7 +473,12 @@ struct Cli {
         let fake = SelfTest.makeSample()
         let adb = Adb(transport: fake)
         let dir = NSTemporaryDirectory() + "drrobot-demo-" + UUID().uuidString
-        defer { try? FileManager.default.removeItem(atPath: dir) }
+        // The sample folder sits next to the data folder, not in it: Dr Robot never looks inside its own.
+        let sample = dir + "-sample-files"
+        defer {
+            try? FileManager.default.removeItem(atPath: dir)
+            try? FileManager.default.removeItem(atPath: sample)
+        }
         var d = a
         d.values["--data-dir"] = dir
         func banner(_ t: String) { out("\n═══ " + t + " ═══") }
@@ -505,6 +523,21 @@ struct Cli {
                                        consent: Consent.level(dataDir: dir))
         printOutcomes([undo])
 
+        banner("Files — a sample folder made for this demo (nothing of yours is read)")
+        _ = try? SampleFiles.make(in: sample)
+        Consent.grantFiles(dataDir: dir)
+        let fr = await FileScan.run(folders: [sample], startupItems: false, dataDir: dir)
+        printFileScan(fr)
+        banner("Quarantine one flagged sample, then put it back")
+        if let v = fr.flagged.first(where: { $0.name == "Invoice_2026.pdf.exe" }) {
+            let q = Quarantine.move(id: v.id, dataDir: dir)
+            out("\(q.ok ? "✓" : "✗") \(q.title) — \(q.note)")
+            _ = quarantineList(d)
+            let b = Quarantine.restore(id: v.id, dataDir: dir)
+            out("\(b.ok ? "✓" : "✗") \(b.title) — \(b.note)")
+        }
+        out("")
+
         banner("What Dr Robot changed on the simulated phone (restore list)")
         let records = DebloatStore(dataDir: dir).records(forSerial: device.serial)
         if records.isEmpty { out("  (nothing)") }
@@ -513,6 +546,142 @@ struct Cli {
             out("  • \(rec.name) [\(rec.packageID)] — \(verb)")
         }
         out("\nDEMO complete. The temporary data it used has been removed.")
+        return 0
+    }
+
+    // MARK: files
+
+    /// The file check. Read-only; the permission for it is its own, and is checked in the engine.
+    func files(_ a: Args) async -> Int32 {
+        let dir = dataDir(a)
+        // An action is never a scan. These options carry a value, so they are read, not looked up as flags.
+        if a.value("--quarantine") != nil || a.value("--restore") != nil { return fileActions(a, dir: dir) }
+
+        var folders = FileScan.defaultFolders()
+        if a.has("--no-defaults") { folders = [] }
+        folders += a.list("--folder").map { FileDisplay.expandTilde($0) }
+        for f in folders where !FileManager.default.fileExists(atPath: f) {
+            err("Folder not found: \(f)")
+            return 2
+        }
+        guard !folders.isEmpty else {
+            err("No folders to check. Add --folder DIR or drop --no-defaults.")
+            return 2
+        }
+        if !Consent.allowsReadingFiles(dataDir: dir) {
+            guard a.has("--consent") else {
+                out(Consent.filesText)
+                out("")
+                out("To allow it: DrRobot consent --files    (or add --consent to this command)")
+                return 4
+            }
+            Consent.grantFiles(dataDir: dir)
+        }
+        let r = await FileScan.run(folders: folders, startupItems: !a.has("--no-startup"),
+                                   mountImages: !a.has("--no-mount"), dataDir: dir, progress: err)
+        printFileScan(r)
+        return 0
+    }
+
+    func printFileScan(_ r: FileScanResult) {
+        let startup = r.startupChecked == 0 ? "startup items not checked" : "\(r.startupItems.count) of \(r.startupChecked) startup items flagged"
+        out("Files: \(r.scanned) checked (\(sizeText(r.bytes))) · \(r.flagged.count) need a look · "
+            + "\(startup) · \(r.unchecked.count) could not be checked · \(Int(r.durationSeconds)) s")
+        out("Folders: " + r.folders.map { FileDisplay.homeTilde($0) }.joined(separator: ", "))
+        if r.skippedTrees > 0 { out("Not entered: \(r.skippedTrees) folders of tool-managed libraries (such as node_modules or venv) — they hold generated code, not saved files.") }
+        if r.cancelled { out("Stopped early — the rest was not checked.") }
+        out("")
+        if r.flagged.isEmpty && r.startupItems.isEmpty {
+            out("Nothing suspicious was found by these checks. That is not a guarantee — Dr Robot is not an antivirus.")
+            out("")
+        }
+        if !r.flagged.isEmpty {
+            out("NEEDS A LOOK (\(r.flagged.count))")
+            for v in r.flagged {
+                out("  \(badge(v.severity))  \(v.name)")
+                out("        \(v.displayPath)")
+                out("        Says it is \(v.claimed) · really \(v.actual)")
+                if let src = v.source { out("        \(src.prefix(1).uppercased() + src.dropFirst())") }
+                for sig in v.signals { out("        • \(sig.title). \(sig.detail)") }
+                if v.canQuarantine {
+                    out("        Move it out of the way: DrRobot files --quarantine \(v.id)   (can be restored)")
+                } else {
+                    out("        Dr Robot will not move this one — it belongs to the system.")
+                }
+                out("")
+            }
+        }
+        if !r.startupItems.isEmpty {
+            out("STARTS AUTOMATICALLY (\(r.startupItems.count) flagged of \(r.startupChecked) checked)")
+            for item in r.startupItems {
+                out("  \(badge(item.severity))  \(item.label)")
+                out("        \(item.displayPath)")
+                if !item.command.isEmpty { out("        Runs: \(item.command)") }
+                for sig in item.signals { out("        • \(sig.title). \(sig.detail)") }
+                if item.canQuarantine {
+                    out("        Move it out of the way: DrRobot files --quarantine \(item.id)   (can be restored)")
+                } else {
+                    out("        It belongs to the system — removing it needs an administrator. It keeps running until you log out.")
+                }
+                out("")
+            }
+        }
+        if !r.unchecked.isEmpty {
+            out("COULD NOT BE CHECKED (\(r.unchecked.count))")
+            for u in r.unchecked.prefix(30) { out("  • \(u)") }
+            if r.unchecked.count > 30 { out("  … and \(r.unchecked.count - 30) more — see the report") }
+            out("")
+        }
+        if !r.warnings.isEmpty {
+            out("NOTES")
+            for w in r.warnings { out("  • \(w)") }
+            out("")
+        }
+        if let d = r.diff {
+            let first = !d.new.isEmpty && d.persisting.isEmpty && d.resolved.isEmpty
+                && d.regressed.isEmpty && d.reopened.isEmpty
+            let nothing = d.new.isEmpty && d.persisting.isEmpty && d.resolved.isEmpty && d.regressed.isEmpty && d.reopened.isEmpty
+            out(first ? "First file check of this Mac — everything above is new."
+                : nothing ? "Nothing new since the last file check."
+                : "Since the last file check: \(d.summary)")
+        }
+        out("Nothing was changed. A file is moved only when you name it: DrRobot files --quarantine <id>.")
+        if let p = r.reportPath { out("Report: \(FileDisplay.homeTilde(p))") }
+    }
+
+    /// Sizes people read: bytes for tiny files, otherwise the engine's units.
+    func sizeText(_ bytes: Int64) -> String { FileDisplay.size(bytes) }
+
+    func fileActions(_ a: Args, dir: String) -> Int32 {
+        var failed: Int32 = 0
+        for id in a.list("--quarantine") {
+            let o = Quarantine.move(id: id, dataDir: dir)
+            out("\(o.ok ? "✓" : "✗") \(o.title) — \(o.note)")
+            if !o.ok { failed = 1 }
+        }
+        for id in a.list("--restore") {
+            let o = Quarantine.restore(id: id, dataDir: dir)
+            out("\(o.ok ? "✓" : "✗") \(o.title) — \(o.note)")
+            if !o.ok { failed = 1 }
+        }
+        return failed
+    }
+
+    func quarantineList(_ a: Args) -> Int32 {
+        let records = Quarantine.records(dataDir: dataDir(a))
+        if records.isEmpty {
+            out("Quarantine is empty. Files moved here with `DrRobot files --quarantine` are listed here until they are put back.")
+            return 0
+        }
+        out("IN QUARANTINE (\(records.count)) — nothing here is deleted")
+        out("")
+        for r in records {
+            out("  \(r.name)")
+            out("        was at \(FileDisplay.homeTilde(r.originalPath)) · moved \(fmtDate(r.date)) · \(sizeText(r.size))")
+            out("        why: \(r.reason)")
+            out("        put it back: DrRobot files --restore \(r.id)")
+            out("")
+        }
         return 0
     }
 
@@ -525,6 +694,17 @@ struct Cli {
             out("Dr Robot may no longer change phones. Reading is still allowed.")
             return 0
         }
+        if a.has("--revoke-files") {
+            Consent.revokeFiles(dataDir: dir)
+            out("Dr Robot may no longer check files on this Mac. Nothing else changes.")
+            return 0
+        }
+        if a.has("--files") {
+            out(Consent.filesText)
+            Consent.grantFiles(dataDir: dir)
+            out("\nSaved. Dr Robot may now check files on this Mac — it still asks before moving any.")
+            return 0
+        }
         if a.has("--modify") {
             out(Consent.analysisText)
             out("")
@@ -533,8 +713,10 @@ struct Cli {
             out("\nSaved. Dr Robot may now change phones — after asking each time.")
             return 0
         }
-        out("Current permission: \(Consent.level(dataDir: dir).rawValue)")
-        out("Use `DrRobot consent --modify` to allow changes, `DrRobot consent --revoke` to withdraw.")
+        out("Current permission for phones: \(Consent.level(dataDir: dir).rawValue)")
+        out("Current permission for files on this Mac: \(Consent.allowsReadingFiles(dataDir: dir) ? "granted" : "not given")")
+        out("Use `DrRobot consent --modify` to allow changes, `DrRobot consent --revoke` to withdraw,")
+        out("`DrRobot consent --files` to allow the file check, `DrRobot consent --revoke-files` to withdraw it.")
         return 0
     }
 }

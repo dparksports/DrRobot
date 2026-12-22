@@ -35,6 +35,31 @@ public enum Consent {
     have been asked to fix.
     """
 
+    public static let filesText = """
+    Dr Robot can also look for risky files in folders on this Mac — by default Downloads, \
+    Documents and Desktop. It reads each file's name, size and type, and the first part of its \
+    contents, to tell whether a file is what it claims to be and whether it could harm this Mac \
+    or a phone. Nothing is uploaded. Nothing is changed: a file is moved only when you say so, \
+    for that file, and it can be restored. macOS itself will ask once for permission to read \
+    each folder.
+    """
+
+    /// Reading files on this Mac is its own permission, separate from reading a phone.
+    static let filesFile = ".files_consent"
+
+    public static func allowsReadingFiles(dataDir: String) -> Bool {
+        FileManager.default.fileExists(atPath: dataDir + "/" + filesFile)
+    }
+
+    public static func grantFiles(dataDir: String) {
+        Paths.ensure(dataDir)
+        write(dataDir + "/" + filesFile, value: "acknowledged")
+    }
+
+    public static func revokeFiles(dataDir: String) {
+        try? FileManager.default.removeItem(atPath: dataDir + "/" + filesFile)
+    }
+
     public static func level(dataDir: String) -> Level {
         let fm = FileManager.default
         if fm.fileExists(atPath: dataDir + "/" + modifyFile) { return .modify }

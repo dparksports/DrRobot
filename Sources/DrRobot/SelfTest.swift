@@ -702,6 +702,10 @@ enum SelfTest {
               && !rQuick.checkup.findings.contains { $0.rule == "D14" } && rQuick.checkup.sourceSizes["device_policy"] != nil,
               "quick checkup skips the heavy sources and their rules")
 
+        // MARK: E. Files — on purpose-built samples only
+
+        await fileChecks(temp: temp, check: check, section: section, skip: skip)
+
         // MARK: F. Real captures (optional, read in place)
 
         if let fx = fixturesDir {

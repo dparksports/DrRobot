@@ -126,9 +126,10 @@ public final class IssueStore: @unchecked Sendable {
         load().filter { $0.state == state }.count
     }
 
-    /// Folds this checkup's findings into the ledger.
+    /// Folds this checkup's findings into the ledger. `judgingKept` says which kept issues may be
+    /// judged as gone: a file scan that looked at one folder must not resolve findings from another.
     @discardableResult
-    public func sync(_ findings: [Finding], at date: Date = Date()) -> LedgerDiff {
+    public func sync(_ findings: [Finding], at date: Date = Date(), judgingKept: ((Issue) -> Bool)? = nil) -> LedgerDiff {
         lock.lock(); defer { lock.unlock() }
         var diff = LedgerDiff()
         var byID: [String: Issue] = [:]
@@ -176,6 +177,7 @@ public final class IssueStore: @unchecked Sendable {
 
         let seen = Set(findings.map { $0.id })
         for (id, var issue) in byID where !seen.contains(id) && issue.state == .open {
+            if let judgingKept, !judgingKept(issue) { continue }
             issue.state = .resolved
             issue.history.append(IssueEvent(date: date, kind: .resolved))
             diff.resolved.append(issue)
