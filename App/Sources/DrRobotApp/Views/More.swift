@@ -63,7 +63,7 @@ struct MalwareView: View {
                     .font(.title2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(risk.packageID).font(.headline).textSelection(.enabled)
-                    Text("\(risk.level.rawValue.capitalized) risk · score \(risk.score) of 100+")
+                    Text("\(risk.level.rawValue.capitalized) risk · score \(risk.score)")
                         .font(.callout).foregroundStyle(levelColor(risk.level))
                 }
                 Spacer()

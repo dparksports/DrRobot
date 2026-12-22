@@ -147,7 +147,9 @@ public enum Debloat {
     /// Restorable when the APK survives the action: disables always, removals
     /// only when the APK lives on a system partition.
     public static func record(for fix: Fix, action: DebloatAction, serial: String, isSystem: Bool) -> DebloatRecord {
-        DebloatRecord(packageID: fix.subject ?? "", name: fix.title, action: action, serial: serial,
+        DebloatRecord(packageID: fix.subject ?? "",
+                      name: fix.subject.flatMap { BloatProfile.entry(for: $0)?.name } ?? fix.title,
+                      action: action, serial: serial,
                       canRestore: action == .disable || isSystem)
     }
 

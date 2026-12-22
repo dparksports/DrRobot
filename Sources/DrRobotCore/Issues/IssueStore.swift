@@ -101,6 +101,10 @@ public struct LedgerDiff: Sendable, Equatable {
 /// The per-phone issue ledger: JSON under the data dir, NSLock + atomic writes,
 /// same discipline as `DebloatStore`.
 public final class IssueStore: @unchecked Sendable {
+    /// How long after Dr Robot fixes something before it is judged again. The phone's
+    /// own evidence (the crash buffer, battery statistics) lags behind a change.
+    public static let fixGrace: TimeInterval = 10 * 60
+
     let path: String
     private let lock = NSLock()
 
@@ -139,11 +143,16 @@ public final class IssueStore: @unchecked Sendable {
             }
             switch issue.state {
             case .fixed:
-                // Marked fixed after a change; still seen now, so the change did not hold.
-                issue.state = .open
-                issue.fixedAt = nil
-                issue.saw(finding, at: date, kind: .reopened)
-                diff.reopened.append(issue)
+                if let fixedAt = issue.fixedAt, date.timeIntervalSince(fixedAt) < IssueStore.fixGrace {
+                    // Just fixed: give the phone's evidence time to catch up before judging.
+                    issue.saw(finding, at: date, kind: .seen)
+                } else {
+                    // Still seen well after the change: the fix did not hold.
+                    issue.state = .open
+                    issue.fixedAt = nil
+                    issue.saw(finding, at: date, kind: .reopened)
+                    diff.reopened.append(issue)
+                }
             case .resolved:
                 issue.state = .open
                 if issue.severity >= .medium {

@@ -97,13 +97,14 @@ data/
 
 ```bash
 swift build --product DrRobot      # engine + CLI
-.build/debug/DrRobot selftest      # 143 offline checks: parsers, stores, modes, whole engine on a fake phone
+.build/debug/DrRobot demo          # the whole flow on a simulated phone — see the output with no device
+.build/debug/DrRobot selftest      # 150 offline checks: parsers, stores, modes, whole engine on a fake phone
 Scripts/ci.sh                      # build + selftest + release artifacts in dist/
 ```
 
 Zero third-party dependencies; Foundation only for the engine.
 
-The selftests run the whole engine — mutations included — against an in-memory fake phone (`Testing/FakeAdb.swift`) that speaks exactly the command contract Dr Robot issues: consent gating, record-before-execute, verify-after, undo, the audit log, and the managed-device refusal. Pass `--fixtures <dir>` to also parse real `dumpsys_*` captures in place; nothing is copied into the repo.
+The selftests run the whole engine — mutations included — against an in-memory fake phone (`Testing/FakeAdb.swift`) that speaks exactly the command contract Dr Robot issues: consent gating, record-before-execute, verify-after, undo, the audit log, the managed-device refusal, and the guarantee that a checkup never issues a mutating command — even with modify consent on file. `DrRobot demo` runs the same simulated phone through the real CLI, so every screen of output can be seen without a device. Pass `--fixtures <dir>` to also parse real `dumpsys_*` captures in place; nothing is copied into the repo.
 
 ### The native app (`App/`)
 
@@ -113,7 +114,7 @@ A separate SwiftPM package because it cannot be built by the bare Command Line T
 
 | Area | Status |
 |---|---|
-| Engine + CLI, offline | 143/143 selftest checks |
+| Engine + CLI, offline | 150/150 selftest checks; `DrRobot demo` renders the whole CLI flow on a simulated phone |
 | Parsers against real phone output | 9/9 checks on captures from a Galaxy S24 Ultra (SM-S928U1, One UI on Android 17): device policy, batterystats, alarms, jobscheduler, notification listeners, connectivity, drop box, crash buffer |
 | Live end-to-end checkup on the S24 Ultra | **Pending** — the phone was unplugged before the first full run |
 | Output formats not present in the captures | **Tolerant, not yet confirmed live**: `pm list packages -f -i -U` suffix order, `cmd appops query-op`, `dumpsys thermalservice`, `dumpsys battery`, `cmd package query-activities --brief`, `dumpsys vpn_management`. A missing source degrades to a note, never a failure. |

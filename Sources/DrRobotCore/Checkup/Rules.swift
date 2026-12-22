@@ -251,16 +251,15 @@ public enum Rules {
             if c.memory.swapTotalKB > 0 {
                 ev.append(String(format: "Swap in use: %@ of %@ (%.0f%%)", fmtKB(c.memory.swapUsedKB), fmtKB(c.memory.swapTotalKB), c.memory.swapUsedFraction * 100))
             }
-            var fixes = [Recipes.trimCaches()]
-            fixes += byMemory(10).filter { Recipes.canRestrict($0.packageID, in: c) }.prefix(3)
-                .map { Recipes.restrictBackground($0.packageID, label: $0.displayName) }
+            // Only an app caught misbehaving by D14–D16 gets a background restriction;
+            // being large alone is not a reason to cut an app off.
             f.append(Finding(
                 rule: "D12", severity: .high, subject: "memory",
                 title: "The phone is running low on memory",
                 evidence: ev + byMemory(6).map { "\($0.displayName) — \(fmtKB($0.memoryKB ?? 0))" },
                 whatItMeans: "With this little memory free, Android keeps killing and restarting apps — that is what makes a phone feel slow and hot.",
-                whatYouCanDo: "Clearing caches helps a little; stopping the biggest apps from running in the background helps more.",
-                fixes: fixes))
+                whatYouCanDo: "Clearing caches helps a little. An app above that keeps waking the phone gets a fix of its own under background battery use; preloaded apps can go in the Debloat section.",
+                fixes: [Recipes.trimCaches()]))
         }
 
         // D13 — known preloads (DataHog's R13, lifted; one finding per category)

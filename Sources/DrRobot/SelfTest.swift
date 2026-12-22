@@ -374,10 +374,14 @@ enum SelfTest {
         let d4 = issueStore.sync([fA])
         check(d4.regressed.map { $0.id } == ["D01#com.a"] && d4.regressed.first?.regressions == 1,
               "IssueStore: a serious issue that returns is a regression")
-        check(issueStore.markFixed(fixIDs: ["fix-a"]) == 1 && issueStore.count(state: .fixed) == 1, "IssueStore: markFixed")
-        let d5 = issueStore.sync([fA])
-        check(d5.reopened.map { $0.id } == ["D01#com.a"] && issueStore.count(state: .open) == 1,
-              "IssueStore: a fix that did not hold reopens the issue")
+        let fixedAt = Date()
+        check(issueStore.markFixed(fixIDs: ["fix-a"], at: fixedAt) == 1 && issueStore.count(state: .fixed) == 1, "IssueStore: markFixed")
+        let d5 = issueStore.sync([fA], at: fixedAt.addingTimeInterval(60))
+        check(d5.alerts.isEmpty && d5.reopened.isEmpty && issueStore.count(state: .fixed) == 1,
+              "IssueStore: a just-fixed issue is given time before it is judged")
+        let d5b = issueStore.sync([fA], at: fixedAt.addingTimeInterval(IssueStore.fixGrace + 60))
+        check(d5b.reopened.map { $0.id } == ["D01#com.a"] && issueStore.count(state: .open) == 1,
+              "IssueStore: a fix that did not hold reopens after the grace period")
         issueStore.dismiss("D24#airplane-mode")
         let d6 = issueStore.sync([fA, fB])
         check(d6.new.isEmpty && d6.persisting.count == 1 && issueStore.load().first { $0.id == "D24#airplane-mode" }?.state == .dismissed,
@@ -414,6 +418,11 @@ enum SelfTest {
               && Paths.dataDir(override: nil).hasSuffix("/Library/Application Support/DrRobot"),
               "Paths: override wins; default is home-relative")
         check(Paths.parseDay("2026-11-05") != nil && Paths.parseDay("garbage") == nil, "Paths.parseDay")
+
+        check(fmtKB(12_000_000) == "11.44 GB" && fmtKB(2_000_000) == "1.91 GB"
+              && fmtBytes(220_600_000 * 1024) == "210.38 GB" && fmtKB(1024) == "1.0 MB"
+              && fmtKB(512) == "512 KB" && fmtKB(1_073_741_824) == "1.00 TB",
+              "size formatting: kilobytes in, the right human unit out", fmtKB(12_000_000))
 
         let a1 = Args(["--mode", "aggressive", "--apply", "--yes", "a, b"], optionsWithValue: Cli.optionsWithValue)
         check(a1.value("--mode") == "aggressive" && a1.has("--apply") && a1.list("--yes") == ["a", "b"] && a1.unknown.isEmpty,
@@ -477,6 +486,21 @@ enum SelfTest {
               && c.package("com.samsung.android.samsungpositioning")?.enabled == false, "a core package that was disabled by the user")
         check(c.warnings.isEmpty && c.missingSources.isEmpty, "no warnings on a healthy connection", c.warnings.joined(separator: " | "))
 
+        // The read-only guarantee: a checkup must never issue a mutating command — even when
+        // Dr Robot holds permission to change phones.
+        let callsDuringCheckup = f.calls
+        check(!callsDuringCheckup.isEmpty, "checkup actually read the phone", "\(callsDuringCheckup.count) commands")
+        check(!callsDuringCheckup.contains { mutating($0) },
+              "checkup is strictly read-only",
+              callsDuringCheckup.filter { mutating($0) }.map { $0.joined(separator: " ") }.joined(separator: " | "))
+        check(!callsDuringCheckup.contains { $0.first == "reboot" } && !callsDuringCheckup.contains { $0.contains("settings") && $0.count > 1 && $0[1] != "get" },
+              "checkup never reboots and never writes a setting")
+        let fConsented = makeSample()
+        Consent.grantModify(dataDir: temp + "/consented")
+        _ = await Engine.checkup(adb: Adb(transport: fConsented), device: list[0], full: true, dataDir: temp + "/consented")
+        check(!fConsented.calls.contains { mutating($0) },
+              "checkup stays read-only even with modify consent on file")
+
         func has(_ id: String) -> Bool { c.findings.contains { $0.id == id } }
         func severity(_ id: String) -> Severity? { c.findings.first { $0.id == id }?.severity }
         check(has("D01#com.evil.trojan") && severity("D01#com.evil.trojan") == .critical && !has("D01#com.samsung.android.kgclient"),
@@ -519,6 +543,8 @@ enum SelfTest {
               && recommended.needsOK.contains { $0.id == "restrict-background:com.hog.tracker" }
               && recommended.needsOK.contains { $0.id == "revoke-overlay:com.good.app" },
               "Recommended: debloat and app changes wait for an OK", "\(recommended.needsOK.map { $0.id })")
+        check(!c.allFixes.contains { $0.id == "restrict-background:com.good.app" },
+              "memory pressure never restricts an app that is merely large")
         check(!recommended.automatic.contains { $0.cls == .irreversible } && !recommended.automatic.contains { $0.rule == Debloat.ruleID }
               && recommended.needsOK.contains { $0.cls == .irreversible },
               "Recommended: no irreversible change and no removal in the automatic group")
@@ -593,7 +619,8 @@ enum SelfTest {
         let o3 = await Executor.apply([spage], serial: f.serial, adb: adb, dataDir: work, consent: .modify)
         let recs = DebloatStore(dataDir: work).records(forSerial: f.serial)
         check(o3.first?.verified == true && f.packages["com.samsung.android.app.spage"]?.enabled == false
-              && recs.contains { $0.packageID == "com.samsung.android.app.spage" && $0.action == .disable && $0.canRestore },
+              && recs.contains { $0.packageID == "com.samsung.android.app.spage" && $0.action == .disable && $0.canRestore }
+              && recs.first { $0.packageID == "com.samsung.android.app.spage" }?.name == "Samsung Briefing",
               "debloat disable: applied, verified, and recorded with its undo")
         let u3 = await Executor.undo(record: recs.first { $0.packageID == "com.samsung.android.app.spage" }!, adb: adb, dataDir: work, consent: .modify)
         check(u3.ok && f.packages["com.samsung.android.app.spage"]?.enabled == true

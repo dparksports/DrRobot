@@ -59,10 +59,10 @@ func parseSize(_ s: String, unitlessIsKB: Bool = false) -> Int64? {
 
 public func fmtBytes(_ bytes: Int64) -> String {
     let kb = Double(bytes) / 1024
-    if kb >= 1_048_576 { return String(format: "%.2f TB", kb / 1_048_576) }
-    if kb >= 1024 { return String(format: "%.1f GB", kb / 1024) }
-    if kb >= 1 { return String(format: "%.0f MB", kb) }
-    return String(format: "%.0f KB", Double(bytes) / 1024)
+    if kb >= 1_073_741_824 { return String(format: "%.2f TB", kb / 1_073_741_824) }
+    if kb >= 1_048_576 { return String(format: "%.2f GB", kb / 1_048_576) }
+    if kb >= 1024 { return String(format: "%.1f MB", kb / 1024) }
+    return String(format: "%.0f KB", kb)
 }
 
 public func fmtKB(_ kb: Int64) -> String { fmtBytes(kb * 1024) }

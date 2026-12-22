@@ -31,6 +31,7 @@ struct Cli {
       issues [--open|--all]   The issue ledger for a phone
       watch [--interval S]    Re-check whenever a phone connects (Ctrl-C to stop)
       consent --modify        Allow Dr Robot to change phones (remembered); --revoke to withdraw
+      demo                    The whole flow on a simulated phone — see the output with no device
       selftest                Run the offline test suite
       help, --help            This text
       --version               Print the version
@@ -89,6 +90,7 @@ struct Cli {
         case "issues": return issues(a)
         case "watch": return await watch(a)
         case "consent": return consent(a)
+        case "demo": return await demo(a)
         case "selftest": return await SelfTest.run(fixturesDir: a.value("--fixtures"))
         default:
             err("Unknown command `\(command)`.\n\nRun `DrRobot help` for usage.")
@@ -193,8 +195,14 @@ struct Cli {
         for f in c.findings { counts[f.severity, default: 0] += 1 }
         out("Findings: \(c.findings.count) — \(Severity.allCases.reversed().map { "\(counts[$0] ?? 0) \($0.badge.lowercased())" }.joined(separator: " · "))")
         if let diff = r.diff {
-            out("Since last checkup: \(diff.summary)")
-            for i in diff.alerts { out("  ⚠︎  \(badge(i.severity)) \(i.title)") }
+            let firstCheckup = diff.persisting.isEmpty && diff.resolved.isEmpty
+                && diff.regressed.isEmpty && diff.reopened.isEmpty
+            if firstCheckup {
+                out("First checkup of this phone — everything below is new.")
+            } else {
+                out("Since last checkup: \(diff.summary)")
+                for i in diff.alerts { out("  ⚠︎  \(badge(i.severity)) \(i.title)") }
+            }
         }
         out("")
         for f in c.findings {
@@ -441,6 +449,71 @@ struct Cli {
             }
             try? await Task.sleep(nanoseconds: UInt64(min(interval, 15) * 1_000_000_000))
         }
+    }
+
+    // MARK: demo
+
+    /// The whole flow against the in-memory simulated phone: checkup, plan,
+    /// debloat, malware, issues, then apply and undo — so the output can be
+    /// seen and exercised with no device attached.
+    func demo(_ a: Args) async -> Int32 {
+        let fake = SelfTest.makeSample()
+        let adb = Adb(transport: fake)
+        let dir = NSTemporaryDirectory() + "drrobot-demo-" + UUID().uuidString
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        var d = a
+        d.values["--data-dir"] = dir
+        func banner(_ t: String) { out("\n═══ " + t + " ═══") }
+
+        out("DEMO — a simulated phone. Nothing here touches a real device.")
+        let (list, _) = await adb.listDevices()
+        guard let device = list.first else { return 1 }
+        let r = await Engine.checkup(adb: adb, device: device, full: true, dataDir: dir)
+        _ = printCheckup(r)
+
+        banner("Fix plan (Recommended)")
+        printPlan(Engine.plan(for: r.checkup, mode: .recommended))
+        banner("Fix plan (Aggressive)")
+        printPlan(Engine.plan(for: r.checkup, mode: .aggressive))
+        banner("Debloat (dry run)")
+        _ = await debloat(d)
+        banner("Malware")
+        _ = malware(d)
+        banner("Issues")
+        _ = issues(d)
+        banner("Report (first 40 lines)")
+        let report = Report.markdown(r.checkup, diff: r.diff, plan: Engine.plan(for: r.checkup, mode: .recommended))
+        out(report.components(separatedBy: "\n").prefix(40).joined(separator: "\n"))
+        out("    …")
+
+        // The mutation flow — on the simulated phone only.
+        banner("Applying the Recommended plan on the simulated phone")
+        Consent.grantModify(dataDir: dir)
+        let yes: Set<String> = ["restrict-background:com.hog.tracker", "debloat:disable:com.samsung.android.app.spage"]
+        let outcomes = await Engine.apply(plan: Engine.plan(for: r.checkup, mode: .recommended),
+                                          serial: device.serial, adb: adb, dataDir: dir,
+                                          consent: Consent.level(dataDir: dir), deviceManaged: false, yes: yes,
+                                          progress: { self.err($0) })
+        printOutcomes(outcomes)
+        _ = await Engine.checkup(adb: adb, device: device, full: true, dataDir: dir)
+        banner("Issues after")
+        _ = issues(d)
+
+        banner("Undoing the background restriction")
+        let undo = await Executor.undo(Recipes.restrictBackground("com.hog.tracker", label: "Hog Tracker"),
+                                       serial: device.serial, adb: adb, dataDir: dir,
+                                       consent: Consent.level(dataDir: dir))
+        printOutcomes([undo])
+
+        banner("What Dr Robot changed on the simulated phone (restore list)")
+        let records = DebloatStore(dataDir: dir).records(forSerial: device.serial)
+        if records.isEmpty { out("  (nothing)") }
+        for rec in records {
+            let verb = rec.action == .disable ? "turned off" : "removed"
+            out("  • \(rec.name) [\(rec.packageID)] — \(verb)")
+        }
+        out("\nDEMO complete. The temporary data it used has been removed.")
+        return 0
     }
 
     // MARK: consent
