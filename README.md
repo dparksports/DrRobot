@@ -154,3 +154,9 @@ It has the setup checklist (including a one-click install of Google's platform-t
 ## Relationship to DataHog
 
 [DataHog](https://github.com/dparksports/DataHog) is the iOS investigator; it carries a small Android debloat module. Dr Robot lifts that module's foundations — the adb transport and parsers, the debloat history file format, the consent and report patterns — and goes deep on Android. The debloat history file is format-compatible, so a `debloat_history.json` from DataHog can be dropped in and Dr Robot keeps the restore paths.
+
+---
+
+Copyright © 2026 Dan Park.
+Released under the [Apache License 2.0](LICENSE).
+Made with ❤️ in California.
