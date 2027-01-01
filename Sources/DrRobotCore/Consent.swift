@@ -1,8 +1,9 @@
 import Foundation
 
-/// Dr Robot's two permission levels, stored as sentinel files under the data
+/// Dr Robot's permission levels, stored as sentinel files under the data
 /// dir and checked inside the engine — so neither the CLI nor the GUI can
-/// change a phone that the user has not explicitly allowed it to change.
+/// change a phone that the user has not explicitly allowed it to change,
+/// take a screenshot of one, or read folders on this Mac.
 public enum Consent {
     static let analysisFile = ".consent"
     static let modifyFile = ".modify_consent"
@@ -43,6 +44,32 @@ public enum Consent {
     for that file, and it can be restored. macOS itself will ask once for permission to read \
     each folder.
     """
+
+    public static let screenshotsText = """
+    A screenshot shows everything on the phone's screen right now — messages, photos, \
+    notifications, whatever is open. Taking one is its own permission, separate from reading \
+    the phone. Dr Robot saves the picture only on this Mac, in the folder you chose, and never \
+    uploads it. Nothing is installed or changed on the phone. Every shot is written down in \
+    the audit log. Only take one of a phone you own or have been asked to fix, and only while \
+    the person holding it knows.
+    """
+
+    /// Screenshots are their own permission — a picture of someone's screen is
+    /// personal content, a step beyond the checkup's numbers and lists.
+    static let screenshotsFile = ".screenshots_consent"
+
+    public static func allowsScreenshots(dataDir: String) -> Bool {
+        FileManager.default.fileExists(atPath: dataDir + "/" + screenshotsFile)
+    }
+
+    public static func grantScreenshots(dataDir: String) {
+        Paths.ensure(dataDir)
+        write(dataDir + "/" + screenshotsFile, value: "acknowledged")
+    }
+
+    public static func revokeScreenshots(dataDir: String) {
+        try? FileManager.default.removeItem(atPath: dataDir + "/" + screenshotsFile)
+    }
 
     /// Reading files on this Mac is its own permission, separate from reading a phone.
     static let filesFile = ".files_consent"

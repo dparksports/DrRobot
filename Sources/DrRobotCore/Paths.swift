@@ -49,4 +49,20 @@ public enum Paths {
     }()
 
     public static func parseDay(_ s: String) -> Date? { dayOnly.date(from: s) }
+
+    static let stampText: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    /// `dumpsys package`'s install/update stamps, device-local. The phone's
+    /// clock and this Mac's can be hours apart — nothing at the three-day
+    /// window the rules use — so they are compared as-is.
+    public static func parseStamp(_ s: String) -> Date? { stampText.date(from: s) }
+
+    /// The mirror of `parseStamp`: fixtures use it to make a fake phone whose
+    /// app was "installed yesterday", on any day the tests run.
+    public static func dumpsysStamp(_ date: Date = Date()) -> String { stampText.string(from: date) }
 }

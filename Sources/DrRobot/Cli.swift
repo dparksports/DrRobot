@@ -8,11 +8,13 @@ struct Cli {
     static let optionsWithValue: Set<String> = [
         "--serial", "--data-dir", "--mode", "--action", "--only", "--skip", "--yes",
         "--interval", "--package", "--out", "--fixtures", "--folder", "--quarantine", "--restore",
+        "--symptom",
     ]
     static let knownFlags: Set<String> = [
         "--full", "--quick", "--apply", "--consent", "--redact", "--all", "--open",
         "--cautious", "--modify", "--revoke", "--files", "--revoke-files",
-        "--no-defaults", "--no-mount", "--no-startup",
+        "--screenshots", "--revoke-screenshots",
+        "--no-defaults", "--no-mount", "--no-startup", "--with-shot",
     ]
 
     static let usage = """
@@ -24,6 +26,10 @@ struct Cli {
       devices                 List connected phones
       checkup [--full|--quick]
                               Read the phone and write a report (changes nothing)
+      triage [--symptom KIND]  "Was I hacked?" — the checkup, what changed recently, and a
+                              plain-word verdict. Kinds: display (default), popups, battery,
+                              unknown, watched, other. --with-shot ends with one picture of the
+                              problem, and your own comparison of it: broken glass or broken software
       report [--diff]         Print the latest report; --out FILE to save a redacted copy
       fix [--mode M]          Show the fix plan for M; --apply to run it
       debloat [--only LIST]   Show preloaded apps to turn off or remove; --apply to run it
@@ -34,8 +40,10 @@ struct Cli {
       files [--folder DIR]    Check Downloads, Documents and Desktop for risky files (changes nothing)
       files --quarantine ID   Move a flagged file out of the way; --restore ID puts it back (nothing is deleted)
       quarantine              What is in quarantine, and how to put it back
+      screenshot [--out DIR]  The phone's screen, saved as a picture in a folder on this Mac (one at a time, never in the background)
       consent --modify        Allow Dr Robot to change phones (remembered); --revoke to withdraw
       consent --files         Allow Dr Robot to check files on this Mac (remembered); --revoke-files to withdraw
+      consent --screenshots   Allow Dr Robot to take screenshots of the phone (remembered); --revoke-screenshots to withdraw
       demo                    The whole flow on a simulated phone and a sample folder — see the output with no device
       selftest                Run the offline test suite
       help, --help            This text
@@ -93,6 +101,7 @@ struct Cli {
         switch command {
         case "devices": return await devices(a)
         case "checkup": return await checkup(a)
+        case "triage": return await triage(a)
         case "report": return report(a)
         case "fix": return await fix(a)
         case "debloat": return await debloat(a)
@@ -103,6 +112,7 @@ struct Cli {
         case "consent": return consent(a)
         case "files": return await files(a)
         case "quarantine": return quarantineList(a)
+        case "screenshot": return await screenshot(a)
         case "demo": return await demo(a)
         case "selftest": return await SelfTest.run(fixturesDir: a.value("--fixtures"))
         default:
@@ -475,9 +485,11 @@ struct Cli {
         let dir = NSTemporaryDirectory() + "drrobot-demo-" + UUID().uuidString
         // The sample folder sits next to the data folder, not in it: Dr Robot never looks inside its own.
         let sample = dir + "-sample-files"
+        let shotFolder = dir + "-shots"
         defer {
             try? FileManager.default.removeItem(atPath: dir)
             try? FileManager.default.removeItem(atPath: sample)
+            try? FileManager.default.removeItem(atPath: shotFolder)
         }
         var d = a
         d.values["--data-dir"] = dir
@@ -536,6 +548,40 @@ struct Cli {
             let b = Quarantine.restore(id: v.id, dataDir: dir)
             out("\(b.ok ? "✓" : "✗") \(b.title) — \(b.note)")
         }
+        out("")
+
+        banner("Screenshot — one capture from the simulated phone (the permission is its own)")
+        Consent.grantScreenshots(dataDir: dir)
+        let shot = await Screenshots.take(serial: device.serial, model: device.displayName,
+                                          folder: shotFolder, adb: adb, dataDir: dir,
+                                          consent: Consent.allowsScreenshots(dataDir: dir))
+        if shot.ok {
+            var line = "✓ Saved — \(FileDisplay.homeTilde(shot.path!)) (\(fmtBytes(shot.bytes))"
+            if let w = shot.width, let h = shot.height { line += " · \(w)×\(h)" }
+            out(line + ")")
+            out("  The audit log has the capture on record; the manifest has one line for it.")
+        } else {
+            out("✗ \(shot.note)")
+        }
+        out("  There is no interval or watch mode for this: one command, one shot,")
+        out("  so a screen is never captured without someone asking for that shot.")
+        out("")
+
+        banner("Something's wrong — triage on the simulated phone")
+        let v = Triage.verdict(r.checkup, symptom: .displayBroken)
+        out("  Asked about: \(v.symptom.displayName)")
+        out("  \(v.headline)")
+        for e in v.evidence.prefix(4) { out("  · \(e)") }
+        out("  …")
+        if let first = v.recentChanges.first {
+            out("  · Recent change: \(first.label) — \(first.kind) \(first.whenText), "
+                + (first.isSideloaded ? "outside the Play Store" : "from a store"))
+        }
+        out("  The saved report carries this verdict with the evidence and next steps;")
+        out("  for a screen that looks broken, the last step is the one-picture test:")
+        out("  saved picture fine but the glass broken — display hardware, a repair,")
+        out("  not an attack. And the honest limit is printed with every verdict:")
+        out("  \(v.caveat)")
         out("")
 
         banner("What Dr Robot changed on the simulated phone (restore list)")
@@ -685,6 +731,156 @@ struct Cli {
         return 0
     }
 
+    // MARK: screenshot
+
+    /// One screenshot of the phone's screen, saved on this Mac. Read-only on
+    /// the phone; its permission is separate from reading, and is checked in
+    /// the engine. One command, one shot — there is deliberately no watch or
+    /// interval mode: a background capture of someone's screen is not a thing
+    /// Dr Robot does.
+    func screenshot(_ a: Args) async -> Int32 {
+        let dir = dataDir(a)
+        var folder = Screenshots.defaultFolder()
+        if let f = a.value("--out") {
+            folder = FileDisplay.expandTilde(f)
+        }
+        if !Consent.allowsScreenshots(dataDir: dir) {
+            guard a.has("--consent") else {
+                out(Consent.screenshotsText)
+                out("")
+                out("To allow it: DrRobot consent --screenshots    (or add --consent to this command)")
+                return 4
+            }
+            Consent.grantScreenshots(dataDir: dir)
+        }
+        let adb = Adb()
+        guard adb.isAvailable else { err(Adb.installHint); return 1 }
+        let (device, note) = await Engine.pickDevice(adb, serial: a.value("--serial"))
+        guard let device else { err(note ?? "no phone connected"); return 3 }
+        guard device.state == .ready else {
+            err("The phone is \(device.state.rawValue) — accept the USB-debugging prompt on it, then try again.")
+            return 3
+        }
+        err("Capturing the screen of \(device.displayName)…")
+        let model = device.model.isEmpty ? device.product : device.displayName
+        let o = await Screenshots.take(serial: device.serial, model: model, folder: folder,
+                                       adb: adb, dataDir: dir,
+                                       consent: Consent.allowsScreenshots(dataDir: dir))
+        if o.ok {
+            var line = "✓ Screenshot saved — \(FileDisplay.homeTilde(o.path!)) (\(fmtBytes(o.bytes))"
+            if let w = o.width, let h = o.height { line += " · \(w)×\(h)" }
+            out(line + ")")
+            return 0
+        }
+        err(o.note)
+        return 1
+    }
+
+    // MARK: triage
+
+    /// "Was I hacked?" — one command: the checkup's evidence, the recent-changes
+    /// timeline, and a plain-word verdict. Read-only, like every checkup. With
+    /// --with-shot it ends with the differential: one picture while the phone
+    /// shows the problem, then the user's own comparison of saved picture
+    /// against glass — software against hardware — recorded in the audit log.
+    func triage(_ a: Args) async -> Int32 {
+        let dir = dataDir(a)
+        if Consent.level(dataDir: dir) == .none {
+            guard a.has("--consent") else {
+                out(Consent.analysisText)
+                out("\nRe-run with --consent to acknowledge this once.")
+                return 4
+            }
+            Consent.grantAnalysis(dataDir: dir)
+        }
+        guard let symptom = Triage.Symptom.matching(a.value("--symptom")) else {
+            err("Unknown symptom. Use one of: "
+                + Triage.Symptom.allCases.map { $0.flag }.joined(separator: ", ") + ".")
+            return 2
+        }
+        let adb = Adb()
+        guard adb.isAvailable else { err(Adb.installHint); return 1 }
+        let (device, note) = await Engine.pickDevice(adb, serial: a.value("--serial"))
+        guard let device else { err(note ?? "no phone connected"); return 3 }
+
+        let r = await Engine.triage(adb: adb, device: device, symptom: symptom, dataDir: dir,
+                                    progress: { self.err($0) }, redactReport: a.has("--redact"))
+        guard device.state == .ready else {
+            err("The phone is \(device.state.rawValue) — accept the USB-debugging prompt on it, then try again.")
+            return 3
+        }
+        guard let v = r.checkup.triage else { err("The checkup did not finish — nothing was concluded."); return 1 }
+
+        out("")
+        out("Dr Robot triage — \(device.displayName)")
+        out("Asked about: \(symptom.displayName)")
+        out("")
+        out(v.headline)
+        for e in v.evidence { out("  · \(e)") }
+        if !v.recentChanges.isEmpty {
+            out("")
+            out("What changed in the last 3 days:")
+            for ch in v.recentChanges {
+                out("  · \(ch.label) [\(ch.packageID)] — \(ch.kind) \(ch.whenText), "
+                    + (ch.isSideloaded ? "outside the Play Store" : "Play Store or Galaxy Store"))
+            }
+        }
+        out("")
+        out("Next steps:")
+        for s in v.nextSteps { out("  \(s)") }
+        out("")
+        out(v.caveat)
+        if let report = r.reportPath {
+            out("")
+            out("Report saved — \(FileDisplay.homeTilde(report))")
+        }
+
+        // The differential: only with --with-shot, and only when the user can
+        // actually answer the prompts — piped input degrades to a hint instead
+        // of a half-run.
+        guard a.has("--with-shot") else { return 0 }
+        guard Consent.allowsScreenshots(dataDir: dir) else {
+            out("")
+            out(Consent.screenshotsText)
+            out("\nTo allow it: DrRobot consent --screenshots — then run this command again.")
+            return 4
+        }
+        out("")
+        out("Make the phone show the problem now — then press Return to take the picture.")
+        guard readLine() != nil else {
+            out("No interactive input here — run `DrRobot screenshot` on the side, open the picture, and compare by hand.")
+            return 0
+        }
+        let model = device.model.isEmpty ? device.product : device.displayName
+        let sessionID = r.sessionDir.map { ($0 as NSString).lastPathComponent }
+        let o = await Screenshots.take(serial: device.serial, model: model,
+                                       folder: a.value("--out").map(FileDisplay.expandTilde) ?? Screenshots.defaultFolder(),
+                                       adb: adb, dataDir: dir,
+                                       consent: Consent.allowsScreenshots(dataDir: dir), sessionID: sessionID)
+        guard o.ok, let path = o.path else { err(o.note); return 1 }
+        out("Saved the picture — \(FileDisplay.homeTilde(path))")
+        out("")
+        out("Open it, hold it next to the phone, and answer one question:")
+        out("  broken — the picture shows the problem too")
+        out("  fine   — the picture looks OK while the phone does not")
+        out("  black  — the picture came out black")
+        out("(Type your answer and press Return; empty skips.)")
+        let typed = readLine()?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        let picked: Triage.DifferentialAnswer?
+        switch typed {
+        case "broken", "b": picked = .brokenInCapture
+        case "fine", "f", "ok", "clean": picked = .fineInCapture
+        case "black", "k", "empty": picked = .blackCapture
+        default: picked = nil
+        }
+        if let picked {
+            Triage.recordDifferential(serial: device.serial, dataDir: dir, sessionID: sessionID, answer: picked)
+            out("")
+            out(picked.interpretation)
+        }
+        return 0
+    }
+
     // MARK: consent
 
     func consent(_ a: Args) -> Int32 {
@@ -697,6 +893,17 @@ struct Cli {
         if a.has("--revoke-files") {
             Consent.revokeFiles(dataDir: dir)
             out("Dr Robot may no longer check files on this Mac. Nothing else changes.")
+            return 0
+        }
+        if a.has("--revoke-screenshots") {
+            Consent.revokeScreenshots(dataDir: dir)
+            out("Dr Robot may no longer take screenshots of phones. Nothing else changes.")
+            return 0
+        }
+        if a.has("--screenshots") {
+            out(Consent.screenshotsText)
+            Consent.grantScreenshots(dataDir: dir)
+            out("\nSaved. Dr Robot may now take a screenshot when you ask for one — one at a time, never in the background.")
             return 0
         }
         if a.has("--files") {
@@ -715,8 +922,10 @@ struct Cli {
         }
         out("Current permission for phones: \(Consent.level(dataDir: dir).rawValue)")
         out("Current permission for files on this Mac: \(Consent.allowsReadingFiles(dataDir: dir) ? "granted" : "not given")")
+        out("Current permission for screenshots: \(Consent.allowsScreenshots(dataDir: dir) ? "granted" : "not given")")
         out("Use `DrRobot consent --modify` to allow changes, `DrRobot consent --revoke` to withdraw,")
-        out("`DrRobot consent --files` to allow the file check, `DrRobot consent --revoke-files` to withdraw it.")
+        out("`DrRobot consent --files` to allow the file check, `DrRobot consent --revoke-files` to withdraw it,")
+        out("`DrRobot consent --screenshots` to allow screenshots, `DrRobot consent --revoke-screenshots` to withdraw them.")
         return 0
     }
 }

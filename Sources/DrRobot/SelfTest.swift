@@ -280,6 +280,10 @@ enum SelfTest {
               && ParseHardware.defaultNetwork("Active default network: none\n") == "none",
               "vpn / default network")
 
+        check(Paths.parseStamp("2026-12-24 08:31:58") != nil && Paths.parseStamp("not a stamp") == nil
+              && Paths.dumpsysStamp(Paths.parseStamp("2026-12-24 08:31:58")!) == "2026-12-24 08:31:58",
+              "parseStamp: dumpsys install/update stamps parse and round-trip")
+
         // MARK: B. Fix modes & plan
 
         section("Fix modes")
@@ -655,6 +659,72 @@ enum SelfTest {
         let fixed = IssueStore(dataDir: work, serial: f.serial)
         _ = fixed
 
+        // MARK: D2. Triage — the "was I hacked?" flow
+
+        section("Triage")
+
+        let fTriage = makeSample()
+        let rT = await Engine.triage(adb: Adb(transport: fTriage), device: list[0], symptom: .unknownApp,
+                                    dataDir: temp + "/triage")
+        let vT = rT.checkup.triage
+        check(vT != nil && vT!.indicatorsFound && vT!.headline.contains("Signs of compromise")
+              && !vT!.evidence.isEmpty && !vT!.caveat.isEmpty && vT!.symptom == .unknownApp,
+              "triage on the compromised sample: the verdict says so, with evidence")
+        check(vT!.recentChanges.first?.packageID == "com.evil.trojan"
+              && vT!.recentChanges.first?.isSideloaded == true
+              && vT!.recentChanges.first?.kind == "updated",
+              "the overnight sideloaded trojan leads the recent-changes list")
+        check(rT.checkup.findings.contains { $0.rule == "D26" && $0.severity == .high }
+              && !rT.checkup.findings.contains { $0.rule == "D26" && $0.severity != .high },
+              "D26: a recent sideload is the dropper pattern and reads high")
+        check(rT.sessionDir != nil && rT.reportPath.map { FileManager.default.fileExists(atPath: $0) } == true,
+              "triage saves the session and the report like a checkup does")
+        let mdT = Report.markdown(rT.checkup, diff: rT.diff, plan: nil)
+        check(mdT.contains("## Something's wrong — triage") && mdT.contains(vT!.headline),
+              "report: the triage section answers the question alongside the findings")
+        check(!fTriage.calls.contains { mutating($0) }, "triage is strictly read-only")
+
+        // A clean phone gets the other honest answer — with the differential
+        // steps a broken-looking display needs.
+        var clean = Checkup(device: AndroidDevice(serial: "CLEAN", model: "SM-S928U1", state: .ready,
+                                                  androidVersion: "17", securityPatch: "2026-12-05",
+                                                  buildTags: "release-keys", verifiedBootState: "green",
+                                                  bootloaderLocked: true, totalRAMKB: 12_000_000))
+        clean.findings = [Finding(rule: "D24", severity: .info, subject: "vpn", title: "A VPN is active")]
+        let vClean = Triage.verdict(clean, symptom: .displayBroken)
+        check(!vClean.indicatorsFound && vClean.headline.contains("No signs of compromise")
+              && vClean.evidence.contains { $0.contains("Verified boot green") }
+              && vClean.recentChanges.isEmpty && vClean.nextSteps.count >= 2
+              && vClean.nextSteps.contains { $0.contains("display hardware") },
+              "triage on a clean phone: a no-compromise verdict, and display symptoms get the one-picture steps")
+        var dirty = clean
+        dirty.findings = [Finding(rule: "D02", severity: .critical, title: "X can see and control your screen")]
+        let vDirty = Triage.verdict(dirty, symptom: .popups)
+        check(vDirty.indicatorsFound && vDirty.nextSteps.contains { $0.contains("Fix issues") },
+              "a compromised phone is pointed at the fixes Dr Robot has")
+
+        // The differential: the shot is linked to its session, the answer lands
+        // in the audit log, and a manifest line from before the linkage still
+        // decodes unlinked.
+        let fShot = makeSample()
+        let shotDir = temp + "/triage-shots"
+        Consent.grantScreenshots(dataDir: shotDir)
+        let oShot = await Screenshots.take(serial: fShot.serial, model: "Test", folder: shotDir + "/pix",
+                                           adb: Adb(transport: fShot), dataDir: shotDir, consent: true, sessionID: "sess1")
+        check(oShot.ok && ShotStore(dataDir: shotDir).load().first?.sessionID == "sess1",
+              "a triage shot is linked to its session in the manifest")
+        let oldManifest = shotDir + "/screenshots/manifest.jsonl"
+        if let h = FileHandle(forWritingAtPath: oldManifest) {
+            h.seekToEndOfFile()
+            h.write(Data("{\"bytes\":10,\"date\":\"2027-01-01T00:00:00Z\",\"model\":\"M\",\"path\":\"/tmp/x.png\",\"serial\":\"X\"}\n".utf8))
+            h.closeFile()
+        }
+        check(ShotStore(dataDir: shotDir).load().first?.sessionID == nil,
+              "a manifest line from before the linkage still decodes, unlinked")
+        Triage.recordDifferential(serial: fShot.serial, dataDir: shotDir, sessionID: "sess1", answer: .fineInCapture)
+        check(Audit(dataDir: shotDir).recent().contains { $0.phase == "triage" && $0.note.contains("display hardware") },
+              "the user's picture-vs-glass comparison is recorded in the audit log")
+
         // MARK: E. Ledger, report, session
 
         section("Ledger, report, session")
@@ -705,6 +775,10 @@ enum SelfTest {
         // MARK: E. Files — on purpose-built samples only
 
         await fileChecks(temp: temp, check: check, section: section, skip: skip)
+
+        // MARK: E2. Screenshots — against the fake phone
+
+        await screenshotChecks(temp: temp, check: check, section: section)
 
         // MARK: F. Real captures (optional, read in place)
 
@@ -793,6 +867,11 @@ enum SelfTest {
         evil.requested = ["android.permission.INTERNET", "android.permission.READ_SMS",
                           "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.RECORD_AUDIO"]
         evil.runtime = ["android.permission.READ_SMS": true]
+        // The "worked yesterday" story: installed overnight, updated since —
+        // relative to now, so D26 and the triage timeline fire any day the
+        // tests run.
+        evil.firstInstall = Paths.dumpsysStamp(Date().addingTimeInterval(-20 * 3600))
+        evil.lastUpdate = Paths.dumpsysStamp(Date().addingTimeInterval(-2 * 3600))
         f.packages["com.evil.trojan"] = evil
 
         f.packages["com.hog.tracker"] = FakeAdb.Pkg(path: "/data/app/~~h==/com.hog.tracker-h==/base.apk", uid: 10102)

@@ -50,6 +50,25 @@ public enum Engine {
         return r
     }
 
+    /// The "Something's wrong" flow: a checkup plus the plain-word verdict for
+    /// the question the user is actually asking. Read-only, like every
+    /// checkup. The verdict is attached before the session is saved, so the
+    /// report answers "was I hacked?" alongside the findings that back it up.
+    public static func triage(adb: Adb, device: AndroidDevice, symptom: Triage.Symptom, full: Bool = false,
+                             dataDir: String, progress: @escaping (String) -> Void = { _ in },
+                             redactReport: Bool = false) async -> Result {
+        var r = await checkup(adb: adb, device: device, full: full, dataDir: dataDir,
+                              progress: progress, save: false, redactReport: redactReport)
+        progress("Weighing the evidence…")
+        r.checkup.triage = Triage.verdict(r.checkup, symptom: symptom)
+        guard device.state == .ready, let diff = r.diff else { return r }
+        // The same save tail as Engine.checkup — the verdict rides along.
+        r.sessionDir = SessionStore.save(r.checkup, dataDir: dataDir)
+        r.checkup.sessionDir = r.sessionDir
+        r.reportPath = Report.write(r.checkup, diff: diff, plan: nil, dataDir: dataDir, redact: redactReport)
+        return r
+    }
+
     /// Builds the plan for the latest (or given) checkup.
     public static func plan(for c: Checkup, mode: FixMode, selected: Set<String>? = nil,
                             only: [String] = [], skip: [String] = []) -> FixPlan {

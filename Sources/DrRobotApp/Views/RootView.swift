@@ -5,13 +5,16 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
 
     enum Section: String, CaseIterable, Identifiable {
+        case triage = "Something's wrong"
         case overview = "Overview", findings = "Findings", fix = "Fix issues"
         case debloat = "Debloat", malware = "Malware", issues = "Issues", report = "Report"
         case files = "Mac files"
+        case screenshots = "Screenshots"
         var id: String { rawValue }
 
         var symbol: String {
             switch self {
+            case .triage: return "exclamationmark.shield"
             case .overview: return "stethoscope"
             case .findings: return "list.bullet.clipboard"
             case .fix: return "wrench.and.screwdriver"
@@ -20,6 +23,7 @@ struct RootView: View {
             case .issues: return "clock.arrow.circlepath"
             case .report: return "doc.richtext"
             case .files: return "folder.badge.questionmark"
+            case .screenshots: return "camera"
             }
         }
     }
@@ -48,6 +52,9 @@ struct RootView: View {
         .sheet(isPresented: $model.showFilesConsent) {
             ConsentView(kind: .files).environmentObject(model)
         }
+        .sheet(isPresented: $model.showScreenshotsConsent) {
+            ConsentView(kind: .screenshots).environmentObject(model)
+        }
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } })) {
@@ -59,6 +66,7 @@ struct RootView: View {
 
     @ViewBuilder var detail: some View {
         switch model.section ?? .overview {
+        case .triage: TriageView()
         case .overview: OverviewView()
         case .findings: FindingsView()
         case .fix: FixView()
@@ -67,6 +75,7 @@ struct RootView: View {
         case .issues: IssuesView()
         case .report: ReportView()
         case .files: FilesView()
+        case .screenshots: ScreenshotsView()
         }
     }
 
@@ -85,8 +94,17 @@ struct RootView: View {
                 ProgressView().controlSize(.small)
             }
 
-            // The one action of the screen showing: the phone's check, or the file check.
-            if model.section == .files {
+            // The one action of the screen showing: the triage check, the phone's check, or the file check.
+            if model.section == .triage {
+                Button {
+                    Task { await model.runTriage() }
+                } label: {
+                    Label("Run the check", systemImage: "play.circle.fill")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(model.busy || !model.ready)
+                .help("Read the phone and weigh the evidence — read-only (⌘R)")
+            } else if model.section == .files {
                 Button {
                     Task { await model.scanFiles() }
                 } label: {
@@ -190,6 +208,9 @@ struct ConsentView: View {
         case .files:
             return ("folder.badge.questionmark", "Allow Dr Robot to check files on this Mac?", Consent.filesText, "What the file check reads",
                     "Nothing is uploaded. A file is moved only when you name it, and it can be put back.", "Allow the file check")
+        case .screenshots:
+            return ("camera", "Allow Dr Robot to take screenshots of the phone?", Consent.screenshotsText, "What screenshots show",
+                    "Only use Dr Robot on a phone you own or have been asked to fix.", "Allow screenshots")
         }
     }
 }

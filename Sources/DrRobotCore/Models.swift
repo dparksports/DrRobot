@@ -470,6 +470,10 @@ public struct Checkup: Sendable, Codable {
     public var sourceSizes: [String: Int]
     public var findings: [Finding]
     public var risks: [AppRisk]
+    /// Set only when the checkup ran as "Something's wrong" — the plain-word
+    /// answer to the question the user actually asked, with the evidence that
+    /// produced it. Old sessions decode this as nil.
+    public var triage: Triage.Verdict?
 
     /// Raw captures of this session — never encoded into the JSON (they are
     /// written to disk as separate files) and never sent anywhere.
@@ -483,7 +487,7 @@ public struct Checkup: Sendable, Codable {
         case notificationListeners, overlayAllowed, installAllowed, backgroundRestricted, settings
         case battery, thermalStatus, storage, powerUsers, jobs, alarms, crashes, anrCount
         case vpnPackage, supportsCacheClear, launcherPackages, warnings, missingSources
-        case sourceSizes, findings, risks
+        case sourceSizes, findings, risks, triage
     }
 
     public init(device: AndroidDevice, full: Bool = false, startedAt: Date = Date()) {
@@ -521,6 +525,7 @@ public struct Checkup: Sendable, Codable {
         sourceSizes = [:]
         findings = []
         risks = []
+        triage = nil
     }
 
     public var userPackages: [AndroidPackage] { packages.filter { $0.isUserInstalled } }

@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import DrRobotCore
 
-enum ConsentKind { case analysis, modify, files }
+enum ConsentKind { case analysis, modify, files, screenshots }
 
 /// What a "Move to quarantine" confirmation is about: a flagged file, or a startup item.
 enum FileTarget: Equatable {
@@ -69,6 +69,23 @@ final class AppModel: ObservableObject {
     @Published var extraFolders: [String] = []
     @Published var fileQuarantine: [QuarantineRecord] = []
     @Published var showFilesConsent = false
+    // Screenshots of the phone.
+    /// Saved shots, newest first — loaded from the manifest at launch, so the
+    /// history is there before any capture this session.
+    @Published var shots: [Shot] = []
+    /// Where new shots go.
+    @Published var shotFolder: String
+    @Published var showScreenshotsConsent = false
+    // "Something's wrong" — the triage flow.
+    /// What the user came here with; the answer is framed around it.
+    @Published var triageSymptom: Triage.Symptom = .displayBroken
+    /// The verdict of the last triage run; nil until then.
+    @Published var triage: Triage.Verdict?
+    /// The session the last triage run saved — shots taken for it are linked to it.
+    @Published var triageSessionID: String?
+    /// The shot taken during the differential, and the user's own comparison of it.
+    @Published var triageShotPath: String?
+    @Published var triageDifferential: Triage.DifferentialAnswer?
 
     let dataDir: String
     private var poll: Task<Void, Never>?
@@ -76,6 +93,7 @@ final class AppModel: ObservableObject {
     static let modeKey = "fixMode"
     static let fileFoldersKey = "fileFolders"
     static let extraFoldersKey = "fileExtraFolders"
+    static let shotFolderKey = "screenshotFolder"
 
     init(dataDir: String = Paths.dataDir()) {
         self.dataDir = dataDir
@@ -88,6 +106,9 @@ final class AppModel: ObservableObject {
         extraFolders = UserDefaults.standard.stringArray(forKey: AppModel.extraFoldersKey) ?? []
         fileScan = FileSessionStore.latest(dataDir: dataDir)
         fileQuarantine = Quarantine.records(dataDir: dataDir)
+        // Same for the shot history: from the manifest, before any phone is attached.
+        shotFolder = UserDefaults.standard.string(forKey: AppModel.shotFolderKey) ?? Screenshots.defaultFolder()
+        shots = Screenshots.history(dataDir: dataDir)
         if consent == .none { showAnalysisConsent = true }
         startPolling()
     }
@@ -107,6 +128,8 @@ final class AppModel: ObservableObject {
     var canModify: Bool { consent.allowsModifying }
     var isManaged: Bool { checkup?.deviceOwner != nil }
     var filesAllowed: Bool { Consent.allowsReadingFiles(dataDir: dataDir) }
+    /// Screenshot consent is its own permission: a shot shows messages, photos, notifications.
+    var shotsAllowed: Bool { Consent.allowsScreenshots(dataDir: dataDir) }
     /// Worth a badge in the sidebar: the urgent and important findings of the last file check.
     var fileAlertCount: Int { fileScan?.alerts.count ?? 0 }
     /// The standard folders switched on, then the added ones. Only folders that exist.
@@ -142,6 +165,7 @@ final class AppModel: ObservableObject {
         case .analysis: Consent.grantAnalysis(dataDir: dataDir)
         case .modify: Consent.grantModify(dataDir: dataDir)
         case .files: Consent.grantFiles(dataDir: dataDir)
+        case .screenshots: Consent.grantScreenshots(dataDir: dataDir)
         }
         consent = Consent.level(dataDir: dataDir)
     }
@@ -336,6 +360,99 @@ final class AppModel: ObservableObject {
 
     func refreshQuarantine() {
         fileQuarantine = Quarantine.records(dataDir: dataDir)
+    }
+
+    // MARK: screenshots
+
+    /// Takes one screenshot of the connected phone. Every shot is one deliberate press — there is
+    /// no timer or background capture — and the engine refuses without the screenshots consent.
+    func takeScreenshot() async {
+        guard !busy else { return }
+        guard shotsAllowed else { showScreenshotsConsent = true; return }
+        guard let device = currentDevice else { errorMessage = "No phone is connected."; return }
+        guard device.state == .ready else { errorMessage = "Accept the USB-debugging prompt on the phone, then try again."; return }
+        busy = true
+        progress = "Taking screenshot…"
+        defer { busy = false }
+        let r = await Screenshots.capture(adb: Adb(), device: device, folder: shotFolder, dataDir: dataDir)
+        if r.ok, let path = r.path {
+            shots = Screenshots.history(dataDir: dataDir)
+            message = "Saved: " + (path as NSString).lastPathComponent
+        } else {
+            errorMessage = r.note
+        }
+    }
+
+    /// Changes where new shots are saved. Existing shots stay where they are.
+    func setShotFolder(_ path: String) {
+        shotFolder = path
+        UserDefaults.standard.set(path, forKey: AppModel.shotFolderKey)
+    }
+
+    func revealShotFolderInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: shotFolder)])
+    }
+
+    func revealShotInFinder(_ shot: Shot) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: shot.path)])
+    }
+
+    // MARK: triage — "Something's wrong"
+
+    /// "Was I hacked?" — the read-only checkup plus the plain-word verdict for
+    /// the question the user is actually asking. Sets the same fields a plain
+    /// checkup does, so every other screen stays in sync.
+    func runTriage() async {
+        guard !busy else { return }
+        guard consent.allowsReading else { showAnalysisConsent = true; return }
+        guard let device = currentDevice else { errorMessage = "No phone is connected."; return }
+        guard device.state == .ready else { errorMessage = "Accept the USB-debugging prompt on the phone, then try again."; return }
+        busy = true
+        progress = "Starting…"
+        defer { busy = false }
+        let r = await Engine.triage(adb: Adb(), device: device, symptom: triageSymptom, dataDir: dataDir,
+                                    progress: { text in DispatchQueue.main.async { self.progress = text } })
+        checkup = r.checkup
+        diff = r.diff
+        reportPath = r.reportPath
+        triage = r.checkup.triage
+        triageSessionID = r.sessionDir.map { ($0 as NSString).lastPathComponent }
+        triageDifferential = nil
+        triageShotPath = nil
+        rebuildPlan()
+        refreshIssues()
+        refreshDebloatHistory()
+        message = r.checkup.triage?.headline
+    }
+
+    /// One picture while the phone shows the problem — the differential step of
+    /// triage. Same deliberate press as every shot; linked to the triage session.
+    func captureForTriage() async {
+        guard !busy else { return }
+        guard shotsAllowed else { showScreenshotsConsent = true; return }
+        guard let device = currentDevice else { errorMessage = "No phone is connected."; return }
+        guard device.state == .ready else { errorMessage = "Accept the USB-debugging prompt on the phone, then try again."; return }
+        busy = true
+        progress = "Taking screenshot…"
+        defer { busy = false }
+        let r = await Screenshots.capture(adb: Adb(), device: device, folder: shotFolder,
+                                          dataDir: dataDir, sessionID: triageSessionID)
+        if r.ok, let path = r.path {
+            shots = Screenshots.history(dataDir: dataDir)
+            triageShotPath = path
+            message = "Saved: " + (path as NSString).lastPathComponent
+        } else {
+            errorMessage = r.note
+        }
+    }
+
+    /// Records the user's own comparison of the saved picture with the glass —
+    /// the human judgment no model is asked to make here.
+    func recordDifferential(_ answer: Triage.DifferentialAnswer) {
+        guard let serial else { return }
+        Triage.recordDifferential(serial: serial, dataDir: dataDir, sessionID: triageSessionID, answer: answer)
+        triageDifferential = answer
+        message = answer.interpretation
     }
 
     // MARK: report

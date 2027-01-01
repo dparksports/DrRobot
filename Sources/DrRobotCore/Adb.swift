@@ -10,6 +10,10 @@ public enum AdbError: Error, CustomStringConvertible {
 public protocol AdbTransport: Sendable {
     /// Full argument list after the adb binary — the `-s <serial>` prefix included.
     func run(_ args: [String], timeout: TimeInterval) async throws -> ShellResult
+    /// The same, keeping stdout as raw bytes — a screenshot must not pass
+    /// through a String. Default: throws, so only transports that can really
+    /// stream bytes answer this.
+    func runData(_ args: [String], timeout: TimeInterval) async throws -> ShellDataResult
 }
 
 public struct RealAdbTransport: AdbTransport {
@@ -18,10 +22,16 @@ public struct RealAdbTransport: AdbTransport {
     public func run(_ args: [String], timeout: TimeInterval) async throws -> ShellResult {
         try await Shell.run(bin, args, timeout: timeout)
     }
+    public func runData(_ args: [String], timeout: TimeInterval) async throws -> ShellDataResult {
+        try await Shell.runData(bin, args, timeout: timeout)
+    }
 }
 
 struct UnavailableTransport: AdbTransport {
     func run(_ args: [String], timeout: TimeInterval) async throws -> ShellResult {
+        throw AdbError.unavailable
+    }
+    func runData(_ args: [String], timeout: TimeInterval) async throws -> ShellDataResult {
         throw AdbError.unavailable
     }
 }
@@ -133,6 +143,49 @@ public struct Adb: Sendable {
         let text = r.out.replacingOccurrences(of: "\r\n", with: "\n")
         if !r.ok { return (text, false, "exit \(r.code): \(trim(r.err).prefix(160))") }
         return (text, true, nil)
+    }
+
+    // MARK: screenshot
+
+    /// The exact PNG signature every PNG file starts with.
+    public static let pngMagic = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    /// Refuse to save anything smaller than this even with the right signature —
+    /// a real phone screen is never a handful of bytes.
+    public static let minPNGBytes = 200
+
+    /// True when `data` looks like a PNG worth saving: right signature, sane size.
+    public static func looksLikePNG(_ data: Data) -> Bool {
+        data.starts(with: pngMagic) && data.count >= minPNGBytes
+    }
+
+    /// Width and height from the PNG's IHDR chunk (bytes 16–24), nil when it does not parse.
+    public static func pngSize(_ data: Data) -> (width: Int, height: Int)? {
+        guard data.count >= 24, data.starts(with: pngMagic) else { return nil }
+        let be = { (range: Range<Data.Index>) -> Int in
+            var v = 0
+            for b in data[range] { v = (v << 8) | Int(b) }
+            return v
+        }
+        let w = be(16..<20), h = be(20..<24)
+        return (w > 0 && h > 0 && w <= 1_000_000 && h <= 1_000_000) ? (w, h) : nil
+    }
+
+    /// The phone's screen, as PNG bytes. `adb exec-out screencap -p` — exec-out
+    /// streams raw bytes (the `shell` path goes through a pty and can corrupt
+    /// binary output), and screencap draws straight to the stream, so nothing
+    /// is written on the phone. Read-only.
+    public func screencap(_ serial: String) async -> (png: Data?, note: String?) {
+        do {
+            let r = try await transport.runData(["-s", serial, "exec-out", "screencap", "-p"], timeout: 60)
+            guard r.ok else { return (nil, "the phone refused: \(String(trim(r.err).prefix(160)))") }
+            if r.data.isEmpty {
+                return (nil, "the phone sent nothing — if the screen was showing an app that blocks screenshots (banking apps often do), try again with something else on screen")
+            }
+            guard Adb.looksLikePNG(r.data) else { return (nil, "the phone sent something that is not a picture") }
+            return (r.data, nil)
+        } catch {
+            return (nil, error is AdbError ? Adb.installHint : "adb unreachable or timed out")
+        }
     }
 
     /// Fills in OS/integrity details for an already-listed device. No-throw.

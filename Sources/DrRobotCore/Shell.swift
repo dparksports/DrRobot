@@ -25,6 +25,24 @@ public struct ShellResult: Sendable {
     }
 }
 
+/// The same run, keeping the output as raw bytes — for things like a phone
+/// screenshot, where the PNG stream must survive the pipe intact. Decoding it
+/// to text would silently corrupt every byte above 127.
+public struct ShellDataResult: Sendable {
+    public let data: Data
+    public let err: String
+    public let code: Int32
+    public var ok: Bool { code == 0 }
+    /// The output as text, lossy for binary.
+    public var text: String { String(data: data, encoding: .utf8) ?? "" }
+
+    public init(data: Data, err: String, code: Int32) {
+        self.data = data
+        self.err = err
+        self.code = code
+    }
+}
+
 /// A tiny thread-safe flag.
 final class Flag: @unchecked Sendable {
     private let lock = NSLock()
@@ -67,6 +85,15 @@ public enum Shell {
                            _ args: [String],
                            timeout: TimeInterval = 60,
                            env: [String: String]? = nil) async throws -> ShellResult {
+        let r = try await runData(launchPath, args, timeout: timeout, env: env)
+        return ShellResult(out: r.text, err: r.err, code: r.code)
+    }
+
+    /// The same run, keeping stdout as raw bytes (`adb exec-out` for a screenshot).
+    public static func runData(_ launchPath: String,
+                               _ args: [String],
+                               timeout: TimeInterval = 60,
+                               env: [String: String]? = nil) async throws -> ShellDataResult {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: launchPath)
         p.arguments = args
@@ -99,9 +126,9 @@ public enum Shell {
         if timedOut.isSet() { throw ShellError.timedOut(launchPath) }
 
         let (outData, errData) = await drain(outReader, errReader)
-        return ShellResult(out: String(data: outData, encoding: .utf8) ?? "",
-                           err: String(data: errData, encoding: .utf8) ?? "",
-                           code: status)
+        return ShellDataResult(data: outData,
+                               err: String(data: errData, encoding: .utf8) ?? "",
+                               code: status)
     }
 
     /// Waits for both readers, giving up after `drainGrace` if a lingering

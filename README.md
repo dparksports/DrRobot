@@ -4,7 +4,7 @@ The Android device doctor. Connect a phone over USB and Dr Robot reads it, expla
 
 Built on Google's `adb`. No root needed. Nothing is installed on the phone. Nothing is uploaded.
 
-- **Dr Robot CLI** — `checkup`, `fix`, `debloat`, `malware`, `issues`, `report`, `watch`, `files`. Builds anywhere Swift builds.
+- **Dr Robot CLI** — `checkup`, `triage`, `fix`, `debloat`, `malware`, `issues`, `report`, `watch`, `files`. Builds anywhere Swift builds.
 - **Dr Robot.app** — the native app for non-technical users, at `Sources/DrRobotApp`. Its **Mac files** screen runs the file check and manages quarantine; it needs no phone. It builds with the bare Command Line Tools — no Xcode needed: SwiftUI's `State` is declared twice in current SDKs (a macro whose plugin ships only with Xcode, and the classic property wrapper), and the `@PlainState` typealias in `PlainState.swift` steers the code to the wrapper.
 
 ## What it does
@@ -13,7 +13,8 @@ Built on Google's `adb`. No root needed. Nothing is installed on the phone. Noth
 |---|---|---|
 | **Connect** | USB (and the usual `adb` wireless debugging), first-ready-device or `--serial` | `adb devices -l`, `getprop` |
 | **Checkup** | 16 quick + 7 full-only sources, plus 11 allow-listed settings keys: device integrity, apps and permissions, device admins, accessibility, overlays, battery, thermal, memory, storage, background alarms/jobs/power, crashes | `dumpsys`, `pm`, `cmd appops`, `settings get` (allow-listed keys), `logcat -b crash -d` |
-| **Findings** | 25 rules, plain words: what it means, the evidence, what you can do | `Checkup/Rules.swift` |
+| **Findings** | 26 rules, plain words: what it means, the evidence, what you can do | `Checkup/Rules.swift` |
+| **Triage** | "Something's wrong": the checkup evidence, the timeline of what changed in the last 3 days, and a plain-word verdict for *was I hacked?* — ending, for a screen that looks broken, with one screenshot compared against the glass: a broken picture means software, a clean picture means display hardware. Read-only, like every checkup | `Triage.swift`, `Screenshots.swift` |
 | **Fixes** | A library of exact recipes with exact reverses: caches, background hogs, risky permissions, Play Protect, core apps a cleaner broke, crashing apps | `Fixes/` |
 | **Fix modes** | **Diagnose only · Careful · Recommended · Aggressive · Custom** — the user picks | `Fixes/Fixes.swift` |
 | **Debloat** | Per-OEM profiles (Samsung One UI, Google extras, budget-carrier) built from a device census; turn off or remove for the user; everything restorable | `Debloat/` |
@@ -133,19 +134,20 @@ The file check is tested the same way: 123 checks on purpose-built sample files 
 
 Part of the root package, and it builds without Xcode. Current SDKs declare SwiftUI's `State` twice — as a macro whose implementation lives in Xcode's `SwiftUIMacros` plugin, and as the classic property wrapper — and the compiler prefers the macro. A typealias can only name the type, so `@PlainState` (in `PlainState.swift`) resolves to the wrapper, which behaves the same at run time and needs no plugin. `Scripts/ci.sh` fails the build if a bare `@State` slips back in. `Scripts/make_app.sh` bundles the release binary as `dist/DrRobot.app` — icon rendered by `Scripts/make_icon.swift`, ad-hoc signed, not sandboxed (it must run `adb`).
 
-It has the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history, the report, and the **Mac files** screen: folders to check (the three standard ones as checkboxes, plus folders you add), one **Check files** button, a card per flagged file with *Show in Finder* and *Move to quarantine…* behind a confirmation, startup items, could-not-be-checked, and a Quarantine card with *Put back*. The last scan and everything in quarantine are there from launch, so a file can be put back days later. Every screen was rendered off-screen against the simulated phone and reviewed before release; the Mac files screen in every state, in light and dark appearance, with its model driven end to end on made-up folders.
+It has the **Something's wrong** screen at the top of the sidebar — say what you noticed, run one read-only check, get the verdict with its evidence, and for a broken-looking screen the one-picture comparison of saved shot against glass — then the setup checklist (including a one-click install of Google's platform-tools, verified against the checksum Google publishes), the checkup scorecard, findings, the Fix screen with the mode selector, debloat, the malware review, the issue history, the report, and the **Mac files** screen: folders to check (the three standard ones as checkboxes, plus folders you add), one **Check files** button, a card per flagged file with *Show in Finder* and *Move to quarantine…* behind a confirmation, startup items, could-not-be-checked, and a Quarantine card with *Put back*. The last scan and everything in quarantine are there from launch, so a file can be put back days later. Every screen was rendered off-screen against the simulated phone and reviewed before release; the Mac files screen in every state, in light and dark appearance, with its model driven end to end on made-up folders.
 
 ## Verification status
 
 | Area | Status |
 |---|---|
-| Engine + CLI, offline | 273/273 selftest checks (one more runs only with `--fixtures`); `DrRobot demo` renders the whole CLI flow on a simulated phone and a made-up sample folder |
+| Engine + CLI, offline | 310/310 selftest checks (one more runs only with `--fixtures`); `DrRobot demo` renders the whole CLI flow on a simulated phone and a made-up sample folder |
 | File check (this Mac) | Engine, CLI, quarantine and restore verified offline on purpose-built samples (123 checks): what each file really is, name tricks, documents that run code, scripts, profiles, archives, Android app files, startup items, the permission gate, quarantine → restore round trips, the audit log, the ledger. **Not an antivirus.** |
 | File check on real folders | **Not yet run — by design.** No scan of anyone's real Downloads, Documents or Desktop has been made as part of development; the first one waits for that person's go-ahead. |
 | File check in the native app | The Mac files screen, rendered off-screen in every state (no permission, consent sheet, fresh, flagged, after a quarantine, clean, startup items, busy) in light and dark appearance and reviewed; its model (folder choice, scan, permission gate, quarantine, restore) driven end to end on made-up folders: 10/10. Not yet used on a real person's folders. |
 | Files on the phone | Not yet. Next release; verified on a connected S24 Ultra first. |
 | Parsers against real phone output | 9/9 checks on captures from a Galaxy S24 Ultra (SM-S928U1, One UI on Android 17): device policy, batterystats, alarms, jobscheduler, notification listeners, connectivity, drop box, crash buffer |
-| Live end-to-end checkup on the S24 Ultra | **Pending** — the phone was unplugged before the first full run |
+| Live end-to-end checkup on the S24 Ultra | Done 2027-01-01, via `triage` (the same read-only collector → score → rules → ledger → session → report path as `checkup`): verdict "No signs of compromise" with evidence, report on disk. `--full` sources and the mutation path remain fake-only. |
+| Triage flow ("Something's wrong") | Offline: 9 new checks inside the 310 (compromised and clean verdicts, the D26 dropper pattern, the report section, shot↔session linkage, the audit-recorded comparison, read-only guarantee). Live on the S24 Ultra 2027-01-01: triage verdict + report; the screenshots permission refused (exit 4) before being granted; one capture saved and viewed. The `--with-shot` interactive prompt still wants a real terminal. |
 | Output formats not present in the captures | **Tolerant, not yet confirmed live**: `pm list packages -f -i -U` suffix order, `cmd appops query-op`, `dumpsys thermalservice`, `dumpsys battery`, `cmd package query-activities --brief`, `dumpsys vpn_management`. A missing source degrades to a note, never a failure. |
 | Mutation path | Verified against the fake phone only. **Never yet run against a real device.** |
 | Native app | Compiled with the bare Command Line Tools; every screen rendered off-screen against the simulated phone and reviewed |

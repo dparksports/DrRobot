@@ -67,6 +67,33 @@ public enum Report {
             line()
         }
 
+        // Triage — only present when the checkup ran as "Something's wrong".
+        if let t = c.triage {
+            line("## Something's wrong — triage")
+            line()
+            line("**Asked about:** \(t.symptom.displayName)")
+            line()
+            line("**\(t.headline).**")
+            line()
+            for e in t.evidence { line("- \(e)") }
+            line()
+            if !t.recentChanges.isEmpty {
+                line("**What changed in the last 3 days**")
+                line()
+                for ch in t.recentChanges {
+                    line("- \(ch.label) [\(ch.packageID)] — \(ch.kind) \(ch.whenText), "
+                         + (ch.isSideloaded ? "outside the Play Store" : "Play Store or Galaxy Store"))
+                }
+                line()
+            }
+            line("**Next steps**")
+            line()
+            for s in t.nextSteps { line("- \(s)") }
+            line()
+            line("_\(t.caveat)_")
+            line()
+        }
+
         // Findings
         if !c.findings.isEmpty {
             line("## Findings (\(c.findings.count))")

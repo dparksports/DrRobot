@@ -456,6 +456,31 @@ public enum Rules {
                                 "Switch off every app you do not install from."])]))
         }
 
+        // D26 — what changed recently. The install/update stamps are parsed per
+        // app (ParseHardware.packageDetails); this is the "it worked yesterday"
+        // suspect list — and the dropper pattern (sideloaded, then updated
+        // fast) reads high.
+        let recent = Triage.recentChanges(c, now: now)
+        if !recent.isEmpty {
+            let sideloadedRecent = recent.contains { $0.isSideloaded }
+            let worstRisk = recent.map { $0.risk }.max() ?? .low
+            let sev: Severity = sideloadedRecent ? .high : (worstRisk >= .medium ? .medium : .info)
+            f.append(Finding(
+                rule: "D26", severity: sev, subject: "recent",
+                title: "\(recent.count) app\(recent.count == 1 ? "" : "s") installed or updated in the last 3 days",
+                evidence: recent.map { ch in
+                    let source = ch.isSideloaded ? "outside the Play Store"
+                        : (ch.installer == "com.sec.android.app.samsungapps" ? "from the Galaxy Store" : "from the Play Store")
+                    return "\(ch.label) [\(ch.packageID)] — \(ch.kind) \(ch.whenText), \(source)"
+                },
+                whatItMeans: "The short list of what changed before the trouble started. Most breakages trace to a change — and droppers install quietly, then update themselves quickly.",
+                whatYouCanDo: "Open each one and check you recognize it. Uninstall anything you don't.",
+                fixes: [manual("D26", nil, "Review the recent changes",
+                               "Done on the phone; Dr Robot can open each app's own screen.",
+                               recent.prefix(4).map { "Settings → Apps → \($0.label) — \($0.kind) \($0.whenText)." }
+                                   + ["Uninstall any app on this list you do not recognize."])]))
+        }
+
         f.sort { $0.severity == $1.severity ? $0.id < $1.id : $0.severity > $1.severity }
         return f
     }

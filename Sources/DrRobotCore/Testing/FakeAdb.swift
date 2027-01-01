@@ -17,6 +17,11 @@ public final class FakeAdb: AdbTransport, @unchecked Sendable {
         public var targetSDK = 34
         public var requested: [String] = []
         public var runtime: [String: Bool] = [:]
+        /// `dumpsys package` stamps, device-local. The fixed default keeps every
+        /// fixture app outside the recent-changes window; a test that wants
+        /// "installed yesterday" sets these relative to when it runs.
+        public var firstInstall: String?
+        public var lastUpdate: String?
 
         public init(path: String = "/data/app/~~fake==/app-fake==/base.apk", uid: Int = 10100,
                     system: Bool = false, installer: String? = "com.android.vending") {
@@ -42,8 +47,21 @@ public final class FakeAdb: AdbTransport, @unchecked Sendable {
     public var supportsCacheClear = true
     /// Every `adb shell` command the engine issued, in order.
     public var calls: [[String]] = []
+    /// The PNG bytes served for `exec-out screencap -p`. A real 24×24 PNG, so
+    /// the whole screenshot path can be exercised offline.
+    public var screenshotPNG: Data = FakeAdb.makePNG()
+    /// When set, `exec-out screencap -p` serves this instead — an adb error,
+    /// or empty, to exercise every failure shape.
+    public var screencapFailure: ShellDataResult?
 
     public init() {}
+
+    /// A small real PNG, rendered once at first use (Foundation-only render
+    /// path: it is decoded from a fixed base64 sample).
+    static func makePNG() -> Data {
+        Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAGKADAAQAAAABAAAAGAAAAADiNXWtAAAAPElEQVRIDWO0XT7pPwMNARMNzQYbPWoBwRAeDaLRICIYAgQVjKai0SAiGAIEFYymotEgIhgCBBXQPBUBADVsAqVB+SJaAAAAAElFTkSuQmCC") ?? Data([0x89, 0x50, 0x4E, 0x47])
+    }
 
     func ok(_ text: String) -> ShellResult { ShellResult(out: text, err: "", code: 0) }
     func fail(_ text: String) -> ShellResult { ShellResult(out: "", err: text + "\n", code: 1) }
@@ -70,6 +88,21 @@ public final class FakeAdb: AdbTransport, @unchecked Sendable {
         if args[2] == "reboot" { calls.append(["reboot"]); return ok("") }
         guard args[2] == "shell" else { return fail("fake adb: unexpected \(args)") }
         return shell(Array(args.dropFirst(3)))
+    }
+
+    public func runData(_ args: [String], timeout: TimeInterval) async throws -> ShellDataResult {
+        // Recorded like a `shell` call, so the selftests can count screencaps and
+        // prove a capture never issued anything else.
+        calls.append(["exec-out"] + Array(args.dropFirst(3)))
+        if let f = screencapFailure { return f }
+        // `exec-out screencap -p` is the only binary call Dr Robot makes.
+        guard args == ["-s", serial, "exec-out", "screencap", "-p"] else {
+            return ShellDataResult(data: Data(), err: "fake adb: unexpected arguments \(args)", code: 2)
+        }
+        guard connected else {
+            return ShellDataResult(data: Data(), err: "adb: device '\(serial)' not found", code: 1)
+        }
+        return ShellDataResult(data: screenshotPNG, err: "", code: 0)
     }
 
     /// True when the engine issued this exact command at least once.
@@ -216,7 +249,8 @@ public final class FakeAdb: AdbTransport, @unchecked Sendable {
         guard let p = packages[pkg] else { return "" }
         var t = "Package [\(pkg)] versionCode=1 targetSdk=\(p.targetSDK) versionName=\(p.versionName)\n"
         t += "  installerPackageName=\(p.installer ?? "null")\n"
-        t += "  firstInstallTime=2026-01-01 10:00:00\n  lastUpdateTime=2026-01-01 10:00:00\n"
+        t += "  firstInstallTime=\(p.firstInstall ?? "2026-01-01 10:00:00")\n"
+        t += "  lastUpdateTime=\(p.lastUpdate ?? "2026-01-01 10:00:00")\n"
         if !p.requested.isEmpty {
             t += "  requested permissions:\n" + p.requested.map { "    \($0)\n" }.joined()
         }
