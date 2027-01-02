@@ -8,10 +8,11 @@ struct MalwareView: View {
 
     var body: some View {
         Page("Malware") {
+            whatItLooksForCard
             if model.checkup == nil {
                 Card {
                     Text("Check the phone first — Dr Robot scores each app you installed once it has read them.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.paperSecondaryInk)
                 }
             } else {
                 Card(title: "How to read this") {
@@ -52,6 +53,44 @@ struct MalwareView: View {
             }
         } message: {
             Text(confirm.map { "It is removed together with all of its data. This cannot be undone.\n\n" + $0.signals.joined(separator: "\n") } ?? "")
+        }
+    }
+
+    var whatItLooksForCard: some View {
+        let signals: [(String, String)] = [
+            ("+40", "Device-administrator rights (can lock/erase the phone and resist uninstall)"),
+            ("+40", "Accessibility service (can see and control the screen)"),
+            ("+25", "SMS access — READ_SMS / SEND_SMS / RECEIVE_SMS (can read 2FA codes)"),
+            ("+20", "No launcher icon (runs invisibly)"),
+            ("+20", "Screen overlays — SYSTEM_ALERT_WINDOW (fake login screens)"),
+            ("+15", "Sideloaded from outside Google Play or Galaxy Store"),
+            ("+15", "Notification listener (can read every notification)"),
+            ("+15", "Call log access — READ_CALL_LOG / WRITE_CALL_LOG / PROCESS_OUTGOING_CALLS"),
+            ("+15", "App installer rights — REQUEST_INSTALL_PACKAGES"),
+            ("+10", "Audio recording — RECORD_AUDIO"),
+            ("+10", "Old target SDK (< 23, skips modern runtime permission prompts)"),
+            ("+5",  "Contacts access — READ_CONTACTS"),
+            ("+15", "Trojan combination bonus (powerful rights on an invisible or sideloaded app)")
+        ]
+        return Card(title: "What Dr Robot looks for", bookmarkAccent: Theme.coralAccent) {
+            Text("Scores every enabled user-installed app and flags Medium (25+), High (45+), and Critical (70+):")
+                .font(.callout)
+                .foregroundStyle(Theme.paperSecondaryInk)
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(signals.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(item.0)
+                            .font(.callout.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.coralAccent)
+                            .frame(width: 36, alignment: .trailing)
+                        Text(item.1)
+                            .font(.callout)
+                            .foregroundStyle(Theme.paperInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
     }
 

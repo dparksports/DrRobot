@@ -61,6 +61,30 @@ public enum Triage {
             }
         }
 
+        /// Plain-word summary of what Dr Robot checks when this choice is selected.
+        public var whatItChecks: String {
+            switch self {
+            case .displayBroken:
+                return "Checks boot integrity, recent app changes (last 3 days), overlays, and high-risk apps — then lets you take 1 screenshot to compare against the phone glass (software bug vs. display hardware)."
+            case .popups:
+                return "Checks screen-overlay permissions, ad-heavy/sideloaded apps, and what updated in the last 3 days to separate in-app ads from rogue overlay apps."
+            case .batteryDrain:
+                return "Checks crash buffers, recently updated apps, and high-risk background holders — and recommends a Full diagnosis for detailed battery, job, and alarm hogs."
+            case .unknownApp:
+                return "Builds a 3-day timeline of every app installed or updated, showing whether each came from the Play/Galaxy Store or was sideloaded."
+            case .feelingWatched:
+                return "Audits device administrators, accessibility services, notification listeners, screen overlays, VPNs, and high-risk sideloaded apps."
+            case .suspiciousUSB:
+                return "Checks for apps installed over USB/ADB (com.android.shell), sideloaded apps from the last 3 days, Play Protect, and high-risk rights — plus guides revoking USB authorizations and checking User CA certificates."
+            case .actingOnOwn:
+                return "Checks accessibility services, screen overlays, and high-risk apps — and guides unpairing unfamiliar Bluetooth HID devices, testing without the charger, and Safe Mode."
+            case .interceptedComms:
+                return "Audits SMS/notification readers and high-risk spyware apps on the phone, explains the SS7/carrier boundary, and guides checking call forwarding (*#21#), disabling 2G, and locking your SIM PIN."
+            case .other:
+                return "Runs the full read-only triage check across device integrity, persistence hooks, high-risk apps, and the 3-day change timeline."
+            }
+        }
+
         /// No flag given means the most common scary story: the display.
         public static func matching(_ flag: String?) -> Symptom? {
             guard let flag = flag?.trimmingCharacters(in: .whitespaces).lowercased(), !flag.isEmpty else { return .displayBroken }

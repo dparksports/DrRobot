@@ -17,7 +17,6 @@ struct OverviewView: View {
             if !model.adbAvailable || model.currentDevice == nil || !model.ready {
                 SetupView()
                 WifiCard()
-                macFilesPointer
             }
             if let c = model.checkup {
                 healthHeroCard(c)
@@ -307,31 +306,6 @@ struct OverviewView: View {
     }
 }
 
-extension OverviewView {
-    /// The file check needs no phone — say so where someone without one is looking.
-    var macFilesPointer: some View {
-        Card(bookmarkAccent: Theme.tealHealthy) {
-            HStack(alignment: .center, spacing: 14) {
-                Image(systemName: RootView.Section.files.symbol)
-                    .font(.title)
-                    .foregroundStyle(Theme.tealHealthy)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("No phone at hand? Check this Mac instead.")
-                        .font(.headline)
-                    Text("Dr Robot can scan Downloads, Documents and Desktop for disguised files and startup items. Nothing changes until you say so.")
-                        .font(.callout)
-                        .foregroundStyle(Theme.paperSecondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Button("Open Mac files") { model.section = .files }
-                    .buttonStyle(.bordered)
-            }
-        }
-    }
-}
-
 /// Everything a first-time user needs, one row per step, each with its way forward.
 struct SetupView: View {
     @EnvironmentObject var model: AppModel
@@ -413,8 +387,6 @@ struct SetupView: View {
             HStack(spacing: 10) {
                 Button("Copy 3-step guide") { model.copySetupSteps() }
                     .buttonStyle(.bordered)
-                Button("Or connect over Wi-Fi →") { model.section = .wifi }
-                    .buttonStyle(.bordered)
             }
         }
         .padding(12)
@@ -428,8 +400,16 @@ struct WifiCard: View {
     @EnvironmentObject var model: AppModel
     @PlainState private var fallbackSSID: String = ""
     @PlainState private var fallbackPassword: String = ""
+    @PlainState private var importPassword: String = ""
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            shareCard
+            importFromPhoneCard
+        }
+    }
+
+    var shareCard: some View {
         Card(title: "Join this Mac's Wi-Fi (QR Code)", bookmarkAccent: Theme.tealHealthy) {
             Text("Scan a QR code with your Android phone's Camera (or Settings → Wi-Fi → Add network → QR icon) to join the same Wi-Fi network.")
                 .font(.callout)
@@ -462,6 +442,87 @@ struct WifiCard: View {
 
             if let qrPayload = model.wifiShareQRPayload, let ssid = model.wifiShareSSID {
                 sharedWifiQRView(ssid: ssid, payload: qrPayload)
+            }
+        }
+        .alert("Mac password needed once", isPresented: Binding(
+            get: { model.pendingWifiKeychainSSID != nil },
+            set: { if !$0 { model.pendingWifiKeychainSSID = nil } })) {
+            Button("Cancel", role: .cancel) { model.pendingWifiKeychainSSID = nil }
+            Button("Type Password Instead") {
+                if let ssid = model.pendingWifiKeychainSSID {
+                    model.wifiShareSSID = ssid
+                    model.wifiShowManualFallback = true
+                }
+                model.pendingWifiKeychainSSID = nil
+            }
+            Button("Continue") {
+                if let ssid = model.pendingWifiKeychainSSID {
+                    model.pendingWifiKeychainSSID = nil
+                    Task { await model.loadPasswordAndShare(ssid: ssid, confirmedKeychain: true) }
+                }
+            }
+        } message: {
+            Text(model.pendingWifiKeychainSSID.map {
+                "To share “\($0)” with your Android device, macOS will ask for your Mac user password (or Touch ID) to read the Wi-Fi password from System Keychain. Dr Robot saves it in your login Keychain so you won't be asked again."
+            } ?? "")
+        }
+    }
+
+    var importFromPhoneCard: some View {
+        Card(title: "Import Wi-Fi from connected phone", bookmarkAccent: Theme.slateLow) {
+            Text("Bring a Wi-Fi network from your Android phone to this Mac. Dr Robot opens Wi-Fi Settings on the phone so you can tap the gear icon → Share (QR code) to view the password.")
+                .font(.callout)
+                .foregroundStyle(Theme.paperSecondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                Task { await model.openPhoneWifiToImport() }
+            } label: {
+                Label("Open Phone Wi-Fi Share…", systemImage: "iphone.and.arrow.forward")
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.busy || !model.ready)
+
+            if model.phoneWifiShareOpened {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label {
+                        Text(model.phoneImportedSSID.isEmpty
+                             ? "On your phone, tap the gear icon next to your Wi-Fi network and tap Share (QR code) to see the password."
+                             : "On your phone, tap the gear icon next to “\(model.phoneImportedSSID)” and tap Share (QR code) to see the password.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "info.circle.fill")
+                            .foregroundStyle(Theme.tealHealthy)
+                    }
+
+                    HStack(spacing: 10) {
+                        TextField("Wi-Fi name (SSID)", text: $model.phoneImportedSSID)
+                            .frame(maxWidth: 200)
+                        SecureField("Password shown under QR", text: $importPassword)
+                            .frame(maxWidth: 200)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button("Save & Join on Mac") {
+                            Task {
+                                await model.saveAndJoinImportedWifi(ssid: model.phoneImportedSSID, password: importPassword, joinNow: true)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.busy || model.phoneImportedSSID.trimmingCharacters(in: .whitespaces).isEmpty || importPassword.isEmpty)
+
+                        Button("Save to Keychain Only") {
+                            Task {
+                                await model.saveAndJoinImportedWifi(ssid: model.phoneImportedSSID, password: importPassword, joinNow: false)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(model.busy || model.phoneImportedSSID.trimmingCharacters(in: .whitespaces).isEmpty || importPassword.isEmpty)
+                    }
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.paperWell.opacity(0.65)))
             }
         }
     }

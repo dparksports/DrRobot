@@ -256,6 +256,7 @@ struct DebloatView: View {
 
     var body: some View {
         Page("Debloat") {
+            whatItLooksForCard
             if model.checkup != nil {
                 if matches.isEmpty {
                     Card {
@@ -301,6 +302,28 @@ struct DebloatView: View {
         action = Debloat.defaultAction(for: model.mode)
         for p in matches where p.profile?.caution == nil && (p.profile?.category.defaultSelected ?? false) {
             selected.insert(p.packageID)
+        }
+    }
+
+    var whatItLooksForCard: some View {
+        Card(title: "What Debloat looks for", bookmarkAccent: Theme.tealHealthy) {
+            Text("Matches installed packages against 5 curated preload categories (unknown apps are never touched, core calling/texting/Play Store packages are protected by neverTouch, and every change is restorable):")
+                .font(.callout)
+                .foregroundStyle(Theme.paperSecondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(BloatCategory.allCases) { cat in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("• \(cat.title)\(cat.defaultSelected ? " (selected by default)" : "")")
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(Theme.paperInk)
+                        Text(cat.explanation)
+                            .font(.callout)
+                            .foregroundStyle(Theme.paperSecondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
     }
 

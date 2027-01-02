@@ -22,6 +22,19 @@ struct TriageView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
 
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(Theme.tealHealthy)
+                        .font(.callout)
+                    Text(model.triageSymptom.whatItChecks)
+                        .font(.callout)
+                        .foregroundStyle(Theme.paperInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.paperWell.opacity(0.65)))
+
                 HStack(spacing: 12) {
                     Button {
                         Task { await model.runTriage() }

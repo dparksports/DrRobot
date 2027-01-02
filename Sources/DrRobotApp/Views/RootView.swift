@@ -4,13 +4,11 @@ import DrRobotCore
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .system
-    @PlainState private var showWifiConnect = false
 
     enum Section: String, CaseIterable, Identifiable {
         case triage = "Something's wrong"
         case overview = "Overview", storage = "Storage", wifi = "Connect Wi-Fi", findings = "Findings", fix = "Fix issues"
         case debloat = "Debloat", malware = "Malware", issues = "Issues", report = "Report"
-        case files = "Mac files"
         case screenshots = "Screenshots"
         var id: String { rawValue }
 
@@ -26,14 +24,13 @@ struct RootView: View {
             case .malware: return "shield.lefthalf.filled"
             case .issues: return "clock.arrow.circlepath"
             case .report: return "doc.richtext"
-            case .files: return "folder.badge.questionmark"
             case .screenshots: return "camera"
             }
         }
 
         static var diagnose: [Section] { [.overview, .storage, .triage, .findings] }
         static var repair: [Section] { [.fix, .debloat, .malware, .issues] }
-        static var tools: [Section] { [.wifi, .files, .screenshots, .report] }
+        static var tools: [Section] { [.wifi, .screenshots, .report] }
     }
 
     private var deviceSubtitle: String {
@@ -73,14 +70,8 @@ struct RootView: View {
         .sheet(isPresented: $model.showModifyConsent) {
             ConsentView(kind: .modify).environmentObject(model)
         }
-        .sheet(isPresented: $model.showFilesConsent) {
-            ConsentView(kind: .files).environmentObject(model)
-        }
         .sheet(isPresented: $model.showScreenshotsConsent) {
             ConsentView(kind: .screenshots).environmentObject(model)
-        }
-        .sheet(isPresented: $showWifiConnect) {
-            WifiConnectSheet().environmentObject(model)
         }
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -110,7 +101,6 @@ struct RootView: View {
         case .malware: MalwareView()
         case .issues: IssuesView()
         case .report: ReportView()
-        case .files: FilesView()
         case .screenshots: ScreenshotsView()
         }
     }
@@ -130,7 +120,7 @@ struct RootView: View {
                 ProgressView().controlSize(.small)
             }
 
-            // The one action of the screen showing: the triage check, the phone's check, or the file check.
+            // The one action of the screen showing: the triage check or the phone's check.
             if model.section == .triage {
                 Button {
                     Task { await model.runTriage() }
@@ -140,15 +130,6 @@ struct RootView: View {
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(model.busy || !model.ready)
                 .help("Read the phone and weigh the evidence — read-only (⌘R)")
-            } else if model.section == .files {
-                Button {
-                    Task { await model.scanFiles() }
-                } label: {
-                    Label("Check files", systemImage: "play.circle.fill")
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(model.busy || model.foldersToCheck.isEmpty)
-                .help("Check the folders chosen under Mac files — read-only (⌘R)")
             } else {
                 Button {
                     Task { await model.checkup(full: false) }
@@ -168,15 +149,6 @@ struct RootView: View {
                 .disabled(model.busy || !model.ready)
                 .help("Run a full diagnosis — adds battery, background activity and network detail")
             }
-
-            Button {
-                showWifiConnect = true
-            } label: {
-                Label("Connect Wi-Fi", systemImage: "wifi")
-            }
-            .labelStyle(.titleAndIcon)
-            .disabled(model.busy)
-            .help("Join this Mac's Wi-Fi or pair/connect over Wi-Fi — only runs when you click")
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.dataDir)])
@@ -199,8 +171,6 @@ struct RootView: View {
     }
 
     func badge(for s: Section) -> Int {
-        // The file check needs no phone, so its badge stands on its own.
-        if s == .files { return model.fileAlertCount }
         guard let c = model.checkup else { return 0 }
         switch s {
         case .findings:
@@ -213,8 +183,6 @@ struct RootView: View {
             return model.notableRisks.count
         case .issues:
             return model.openIssueCount
-        case .files:
-            return model.fileAlertCount
         default:
             return 0
         }
@@ -269,30 +237,5 @@ struct ConsentView: View {
             return ("camera", "Allow Dr Robot to take screenshots of the phone?", Consent.screenshotsText, "What screenshots show",
                     "Only use Dr Robot on a phone you own or have been asked to fix.", "Allow screenshots")
         }
-    }
-}
-
-/// Toolbar-triggered Wi-Fi pairing & connect sheet (strictly user-initiated).
-struct WifiConnectSheet: View {
-    @EnvironmentObject var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            WifiCard()
-                .environmentObject(model)
-
-            HStack {
-                Spacer()
-                Button("Done") {
-                    model.clearSharedWifi()
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 580)
-        .background(Theme.titaniumGradient)
     }
 }

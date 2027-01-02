@@ -102,6 +102,9 @@ final class AppModel: ObservableObject {
     @Published var wifiShowManualFallback = false
     @Published var wifiPasswordCopied = false
     @Published var wifiSharePasswordText: String?
+    @Published var pendingWifiKeychainSSID: String?
+    @Published var phoneImportedSSID: String = ""
+    @Published var phoneWifiShareOpened = false
     private var wifiSharePassword: String?
 
     let dataDir: String
@@ -521,10 +524,20 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func loadPasswordAndShare(ssid: String) async {
+    func loadPasswordAndShare(ssid: String, confirmedKeychain: Bool = false) async {
         let clean = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
             wifiShowManualFallback = true
+            return
+        }
+        // If already saved in Dr Robot's user Keychain, skip any prompt.
+        if let saved = MacWifi.loadSavedPassword(ssid: clean) {
+            applySharedWifi(ssid: clean, password: saved)
+            return
+        }
+        // Explain why macOS will ask for the user's Mac password before triggering System Keychain.
+        if !confirmedKeychain {
+            pendingWifiKeychainSSID = clean
             return
         }
         wifiShareError = nil
@@ -536,7 +549,7 @@ final class AppModel: ObservableObject {
         guard let pw = await MacWifi.wifiPassword(ssid: clean) else {
             wifiShareSSID = clean
             wifiShowManualFallback = true
-            wifiShareError = "Could not read the password for “\(clean)” from Keychain. Enter it below to generate the QR code and copy it:"
+            wifiShareError = "Could not read the password for “\(clean)” from Keychain. Enter it below to generate the QR code:"
             return
         }
         applySharedWifi(ssid: clean, password: pw)
@@ -559,6 +572,44 @@ final class AppModel: ObservableObject {
         MacWifi.deleteSavedPassword(ssid: ssid)
         clearSharedWifi()
         message = "Forgot saved password for “\(ssid)”."
+    }
+
+    func openPhoneWifiToImport() async {
+        guard !busy, let serial = selectedSerial, ready else {
+            errorMessage = "Connect and authorize a phone over USB first."
+            return
+        }
+        busy = true
+        progress = "Opening Wi-Fi Settings on phone…"
+        defer { busy = false }
+        let res = await Wireless.openPhoneWifiForShare(adb: Adb(), serial: serial, dataDir: dataDir)
+        if let ssid = res.ssid, !ssid.isEmpty {
+            phoneImportedSSID = ssid
+        }
+        phoneWifiShareOpened = true
+        if !res.opened {
+            errorMessage = "Could not open Wi-Fi Settings automatically — open Settings → Wi-Fi on your phone."
+        }
+    }
+
+    func saveAndJoinImportedWifi(ssid: String, password: String, joinNow: Bool) async {
+        let cleanSSID = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSSID.isEmpty, !password.isEmpty else { return }
+        MacWifi.savePassword(ssid: cleanSSID, password: password)
+        if joinNow {
+            busy = true
+            progress = "Joining “\(cleanSSID)” on this Mac…"
+            defer { busy = false }
+            let res = await MacWifi.joinNetwork(ssid: cleanSSID, password: password)
+            if res.ok {
+                wifiMacName = cleanSSID
+                message = res.note
+            } else {
+                errorMessage = res.note
+            }
+        } else {
+            message = "Saved “\(cleanSSID)” to your login Keychain for future use."
+        }
     }
 
     func copyWifiNameToPasteboard() {

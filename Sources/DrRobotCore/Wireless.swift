@@ -331,6 +331,24 @@ public enum MacWifi {
         SecItemDelete(query as CFDictionary)
     }
 
+    /// Connects this Mac to `ssid` using `networksetup -setairportnetwork`.
+    public static func joinNetwork(ssid: String, password: String) async -> (ok: Bool, note: String) {
+        let bin = "/usr/sbin/networksetup"
+        guard FileManager.default.isExecutableFile(atPath: bin) else {
+            return (false, "networksetup is unavailable on this Mac.")
+        }
+        let ports = try? await Shell.run(bin, ["-listallhardwareports"], timeout: 10)
+        let dev = ports.flatMap { wifiDevice(in: $0.out) } ?? "en0"
+        guard let r = try? await Shell.run(bin, ["-setairportnetwork", dev, ssid, password], timeout: 25),
+              r.ok,
+              !r.out.localizedLowercase.contains("failed"),
+              !r.out.localizedLowercase.contains("could not find") else {
+            return (false, "Saved “\(ssid)” to Keychain, but macOS could not join it right now. Check the password or join from the Wi-Fi menu.")
+        }
+        savePassword(ssid: ssid, password: password)
+        return (true, "Saved “\(ssid)” and connected this Mac to it.")
+    }
+
     /// Standard Android/ZXing `WIFI:` QR payload. Escapes `\`, `;`, `,`, `:`, `"`.
     public static func qrPayload(ssid: String, password: String) -> String {
         func esc(_ s: String) -> String {
@@ -418,5 +436,41 @@ extension Wireless {
             return false
         }
         return r.ok
+    }
+
+    /// Reads the phone's currently connected Wi-Fi SSID from `cmd wifi status`.
+    public static func phoneWifiSSID(adb: Adb, serial: String) async -> String? {
+        let res = await adb.capture(serial, ["cmd", "wifi", "status"], timeout: 10)
+        guard res.ok else { return nil }
+        for raw in res.text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            // Formats: `Wifi is connected to "HomeNet"` or `SSID: "HomeNet"`
+            if let range = line.range(of: "connected to \"") {
+                let rest = line[range.upperBound...]
+                if let end = rest.firstIndex(of: "\"") {
+                    let s = String(rest[..<end])
+                    if !s.isEmpty && s != "<unknown ssid>" { return s }
+                }
+            }
+            if line.hasPrefix("SSID:") {
+                let s = line.dropFirst("SSID:".count)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                if !s.isEmpty && s != "<unknown ssid>" { return s }
+            }
+        }
+        return nil
+    }
+
+    /// Reads the phone's active Wi-Fi SSID and opens Wi-Fi Settings so the user
+    /// can tap the gear icon → Share (QR code) to view the password.
+    public static func openPhoneWifiForShare(adb: Adb, serial: String, dataDir: String) async -> (opened: Bool, ssid: String?) {
+        let ssid = await phoneWifiSSID(adb: adb, serial: serial)
+        let opened = await openWifiSettingsOnPhone(adb: adb, serial: serial)
+        Audit(dataDir: dataDir).record(AuditEvent(serial: serial, fixID: "wifi-import", phase: "wireless",
+                                                  command: ["am", "start", "-a", "android.settings.WIFI_SETTINGS"],
+                                                  exitCode: opened ? 0 : 1, ok: opened, verified: nil,
+                                                  note: "Opened phone Wi-Fi Settings for credential import."))
+        return (opened, ssid)
     }
 }
