@@ -91,12 +91,6 @@ final class AppModel: ObservableObject {
     @Published var triageDifferential: Triage.DifferentialAnswer?
     // Phone Storage Analyzer.
     @Published var storageAnalysis: StorageAnalysis?
-    // Wi-Fi pairing — "Connect over Wi-Fi, no cable".
-    /// What the network is advertising, from the last search.
-    @Published var wifiPairing: [Wireless.Service] = []
-    @Published var wifiConnectable: [Wireless.Service] = []
-    @Published var wifiMDNSWorking = true
-    @Published var wifiSearched = false
     /// The Wi-Fi this Mac is on, when macOS is willing to say.
     @Published var wifiMacName: String?
     /// In-memory-only Wi-Fi QR payload & password for helping the phone join this Mac's Wi-Fi.
@@ -494,56 +488,7 @@ final class AppModel: ObservableObject {
         message = answer.interpretation
     }
 
-    // MARK: wireless — connect over Wi-Fi
-
-    /// Listens for what the network is advertising: phones waiting to pair,
-    /// phones already paired. Reads nothing about any phone.
-    func searchWifi() async {
-        guard !busy else { return }
-        busy = true
-        progress = "Listening for phones on the network…"
-        defer { busy = false }
-        wifiMacName = await MacWifi.currentNetworkName()
-        let adb = Adb()
-        guard adb.isAvailable else { adbAvailable = false; errorMessage = Adb.installHint; return }
-        let d = await Wireless.discover(adb: adb)
-        wifiPairing = d.pairing
-        wifiConnectable = d.connectable
-        wifiMDNSWorking = d.mdnsWorking
-        wifiSearched = true
-    }
-
-    /// Pairs with the code the phone's own screen is showing, then connects.
-    /// The same analysis permission as reading — pairing authorizes this Mac.
-    func pairWifi(code: String, addr: String?) async {
-        await pairOrConnect { await Wireless.pair(adb: Adb(), code: code, addr: addr, dataDir: dataDir) }
-    }
-
-    /// Reconnects a phone paired earlier.
-    func connectWifi(addr: String) async {
-        await pairOrConnect { await Wireless.connect(adb: Adb(), addr: addr, dataDir: dataDir) }
-    }
-
-    /// Shared shape of both wireless actions: consent gate, run, surface the
-    /// outcome, and refresh the device list so the phone appears at once.
-    private func pairOrConnect(_ run: () async -> Wireless.Outcome) async {
-        guard !busy else { return }
-        guard consent.allowsReading else { showAnalysisConsent = true; return }
-        guard adbAvailable else { errorMessage = Adb.installHint; return }
-        busy = true
-        progress = "Pairing over Wi-Fi…"
-        defer { busy = false }
-        let adb = Adb()
-        let o = await run()
-        if o.ok {
-            message = o.note
-            let (list, _) = await adb.listDevices()
-            devices = list
-            adbAvailable = adb.isAvailable
-        } else {
-            errorMessage = o.note
-        }
-    }
+    // MARK: - Wi-Fi QR Sharing
 
     /// User-initiated: loads saved Wi-Fi networks on this Mac so the user can
     /// confirm which network to share, then loads its Keychain password if available.
@@ -600,6 +545,7 @@ final class AppModel: ObservableObject {
     func applySharedWifi(ssid: String, password: String) {
         let cleanSSID = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanSSID.isEmpty, !password.isEmpty else { return }
+        MacWifi.savePassword(ssid: cleanSSID, password: password)
         wifiShareError = nil
         wifiShowManualFallback = false
         wifiShareSSID = cleanSSID
@@ -607,6 +553,12 @@ final class AppModel: ObservableObject {
         wifiSharePasswordText = password
         wifiShareQRPayload = MacWifi.qrPayload(ssid: cleanSSID, password: password)
         copyWifiPasswordToPasteboard()
+    }
+
+    func forgetSavedWifi(ssid: String) {
+        MacWifi.deleteSavedPassword(ssid: ssid)
+        clearSharedWifi()
+        message = "Forgot saved password for “\(ssid)”."
     }
 
     func copyWifiNameToPasteboard() {

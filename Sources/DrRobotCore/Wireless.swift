@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Connecting to a phone over the same Wi-Fi network as this Mac — Android's
 /// wireless debugging, made into plain words: the phone advertises itself on
@@ -269,15 +270,65 @@ public enum MacWifi {
         return parsePreferredNetworks(r.out)
     }
 
-    /// Reads the saved Wi-Fi password for `ssid` from macOS Keychain.
-    /// Triggers the standard macOS Keychain prompt; never saved to disk.
+    /// Reads the saved Wi-Fi password for `ssid` from Dr Robot's own user Keychain
+    /// entry first (no admin prompt), falling back to macOS System Keychain.
     public static func wifiPassword(ssid: String) async -> String? {
+        if let cached = loadSavedPassword(ssid: ssid) { return cached }
         let bin = "/usr/bin/security"
         guard FileManager.default.isExecutableFile(atPath: bin), !ssid.isEmpty else { return nil }
         guard let r = try? await Shell.run(bin, ["find-generic-password", "-ga", ssid, "-w"], timeout: 30),
               r.ok else { return nil }
         let pw = r.out.trimmingCharacters(in: .newlines)
-        return pw.isEmpty ? nil : pw
+        guard !pw.isEmpty else { return nil }
+        savePassword(ssid: ssid, password: pw)
+        return pw
+    }
+
+    private static let keychainService = "local.drrobot.wifi"
+
+    /// Saves `password` for `ssid` in the user's own login Keychain so future
+    /// devices can reuse it without re-prompting for System Keychain access.
+    public static func savePassword(ssid: String, password: String) {
+        guard !ssid.isEmpty, !password.isEmpty, let data = password.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: ssid,
+        ]
+        let attrs: [String: Any] = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = query
+            addQuery[kSecValueData as String] = data
+            SecItemAdd(addQuery as CFDictionary, nil)
+        }
+    }
+
+    public static func loadSavedPassword(ssid: String) -> String? {
+        guard !ssid.isEmpty else { return nil }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: ssid,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let pw = String(data: data, encoding: .utf8),
+              !pw.isEmpty else { return nil }
+        return pw
+    }
+
+    public static func deleteSavedPassword(ssid: String) {
+        guard !ssid.isEmpty else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: ssid,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 
     /// Standard Android/ZXing `WIFI:` QR payload. Escapes `\`, `;`, `,`, `:`, `"`.
