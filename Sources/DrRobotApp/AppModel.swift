@@ -40,6 +40,8 @@ final class AppModel: ObservableObject {
     @Published var adbAvailable: Bool
     @Published var devices: [AndroidDevice] = []
     @Published var selectedSerial: String?
+    @Published var usbDetectedName: String?
+    @Published var selectedBrand: Adb.AndroidBrand = .samsung
     /// Which sidebar screen is showing.
     @Published var section: RootView.Section? = .overview
     @Published var busy = false
@@ -171,6 +173,16 @@ final class AppModel: ObservableObject {
                 self.adbAvailable = adb.isAvailable
                 if self.selectedSerial == nil || !list.contains(where: { $0.serial == self.selectedSerial }) {
                     self.selectedSerial = list.first { $0.state == .ready }?.serial ?? list.first?.serial
+                }
+                if list.isEmpty {
+                    if let usb = await Adb.detectUsbAndroid() {
+                        self.usbDetectedName = usb.name
+                        self.selectedBrand = usb.brand
+                    } else {
+                        self.usbDetectedName = nil
+                    }
+                } else {
+                    self.usbDetectedName = nil
                 }
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
             }
@@ -699,6 +711,13 @@ final class AppModel: ObservableObject {
     func viewFullDiagnosis() {
         fullDiagnosisComplete = false
         section = .findings
+    }
+    func copySetupSteps() {
+        let lines = selectedBrand.setupSteps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        let text = "How to turn on USB debugging (\(selectedBrand.rawValue)):\n\(lines)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        message = "Copied \(selectedBrand.rawValue) setup steps to clipboard."
     }
 
     /// The phone's transport: the real adb when it exists.

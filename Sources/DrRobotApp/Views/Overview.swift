@@ -359,13 +359,66 @@ struct SetupView: View {
             Divider()
             SetupRow(done: !model.devices.isEmpty,
                      title: "Phone connected by USB",
-                     detail: "Plug the phone in with its cable. Turn on developer options: Settings → About phone → Software information → tap Build number seven times.")
+                     detail: usbConnectionHint)
+
+            if !model.ready {
+                brandGuideBox
+            }
+
             Divider()
             SetupRow(done: model.ready,
                      title: "USB debugging switched on and allowed",
-                     detail: "Settings → Developer options → switch on USB debugging. Unlock the phone and tap “Allow” on the USB-debugging prompt.",
+                     detail: model.devices.contains(where: { $0.state == .unauthorized })
+                        ? "Phone detected! Unlock your phone and tap “Allow” on the USB debugging popup."
+                        : "Follow the 3 steps above, then Dr Robot will connect automatically.",
                      action: ("Check again", { Task { await model.checkup(full: false) } }))
         }
+    }
+
+    private var usbConnectionHint: String {
+        if model.devices.contains(where: { $0.state == .unauthorized }) {
+            return "Phone is plugged in — unlock it and tap “Allow” on the USB debugging prompt."
+        }
+        if let usbName = model.usbDetectedName {
+            return "Detected \(usbName) on USB, but USB debugging is OFF (or Samsung Auto Blocker is blocking USB data)."
+        }
+        if model.devices.isEmpty {
+            return "No Android phone detected on USB yet. If plugged in, try another port or cable (some cables are charge-only)."
+        }
+        return "Phone connected."
+    }
+
+    private var brandGuideBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Phone brand", selection: $model.selectedBrand) {
+                ForEach(Adb.AndroidBrand.allCases) { b in
+                    Text(b.rawValue).tag(b)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            ForEach(Array(model.selectedBrand.setupSteps.enumerated()), id: \.offset) { i, step in
+                HStack(alignment: .top, spacing: 8) {
+                    Text("\(i + 1).")
+                        .font(.callout.weight(.bold))
+                        .foregroundStyle(Theme.coralAccent)
+                    Text(step)
+                        .font(.callout)
+                        .foregroundStyle(Theme.paperInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button("Copy 3-step guide") { model.copySetupSteps() }
+                    .buttonStyle(.bordered)
+                Button("Or connect over Wi-Fi →") { model.section = .wifi }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.paperWell.opacity(0.65)))
     }
 }
 

@@ -97,6 +97,77 @@ public struct Adb: Sendable {
         }
     }
 
+    public enum AndroidBrand: String, CaseIterable, Identifiable, Sendable {
+        case samsung = "Samsung"
+        case pixel = "Pixel / Moto"
+        case xiaomi = "Xiaomi / Redmi"
+        case other = "Other Android"
+
+        public var id: String { rawValue }
+
+        public var setupSteps: [String] {
+            switch self {
+            case .samsung:
+                return [
+                    "Open Settings → About phone → Software information and tap Build number 7 times.",
+                    "Go back to Settings → Developer options and turn USB debugging ON. (If grayed out, turn OFF Settings → Security & privacy → Auto Blocker.)",
+                    "Plug in the USB cable, unlock the phone, and tap Allow on the USB debugging popup."
+                ]
+            case .pixel:
+                return [
+                    "Open Settings → About phone and tap Build number 7 times.",
+                    "Go to Settings → System → Developer options and turn USB debugging ON.",
+                    "Plug in the USB cable, unlock the phone, and tap Allow on the USB debugging popup."
+                ]
+            case .xiaomi:
+                return [
+                    "Open Settings → About phone and tap OS version (or MIUI version) 7 times.",
+                    "Go to Settings → Additional settings → Developer options and turn USB debugging ON.",
+                    "Plug in the USB cable, unlock the phone, and tap Allow on the USB debugging popup."
+                ]
+            case .other:
+                return [
+                    "Open Settings → About phone (or Software info) and tap Build number 7 times.",
+                    "Open Settings → Developer options (sometimes under System) and turn USB debugging ON.",
+                    "Plug in the USB cable, unlock the phone, and tap Allow on the USB debugging popup."
+                ]
+            }
+        }
+    }
+
+    /// Checks macOS USB bus (`system_profiler SPUSBDataType`) for a plugged-in
+    /// Android phone even when USB debugging is OFF and `adb devices` is empty.
+    public static func detectUsbAndroid() async -> (name: String, brand: AndroidBrand)? {
+        let bin = "/usr/sbin/system_profiler"
+        guard FileManager.default.isExecutableFile(atPath: bin) else { return nil }
+        guard let r = try? await Shell.run(bin, ["SPUSBDataType"], timeout: 6), r.ok else { return nil }
+        return parseUsbAndroid(r.out)
+    }
+
+    /// Pure parser for `system_profiler SPUSBDataType` text.
+    public static func parseUsbAndroid(_ text: String) -> (name: String, brand: AndroidBrand)? {
+        let known: [(needle: String, label: String, brand: AndroidBrand)] = [
+            ("samsung", "Samsung Galaxy", .samsung),
+            ("0x04e8", "Samsung phone", .samsung),
+            ("pixel", "Google Pixel", .pixel),
+            ("google", "Google Android phone", .pixel),
+            ("0x18d1", "Google Android phone", .pixel),
+            ("motorola", "Motorola phone", .pixel),
+            ("0x22b8", "Motorola phone", .pixel),
+            ("xiaomi", "Xiaomi / Redmi phone", .xiaomi),
+            ("redmi", "Redmi phone", .xiaomi),
+            ("0x2717", "Xiaomi phone", .xiaomi),
+            ("oneplus", "OnePlus phone", .other),
+            ("android", "Android phone", .other),
+            ("mtp", "Android phone (MTP)", .other),
+        ]
+        let lower = text.localizedLowercase
+        for k in known where lower.contains(k.needle) {
+            return (k.label, k.brand)
+        }
+        return nil
+    }
+
     /// Pure parser for `adb devices -l`:
     /// `C8TFAKE000001\tdevice usb:… product:Stratus_C8 model:Stratus_C8 device:Stratus_C8 transport_id:2`
     public static func parseDevices(_ text: String) -> ([AndroidDevice], note: String?) {
