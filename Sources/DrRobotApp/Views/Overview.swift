@@ -3,6 +3,7 @@ import DrRobotCore
 
 struct OverviewView: View {
     @EnvironmentObject var model: AppModel
+    @PlainState private var showSpecs = false
 
     var body: some View {
         Page("Overview") {
@@ -11,94 +12,194 @@ struct OverviewView: View {
                 macFilesPointer
             }
             if let c = model.checkup {
-                deviceCard(c)
-                scoreCard(c)
+                healthHeroCard(c)
+                vitalsGridCard(c)
                 if let d = model.diff { changesCard(d) }
                 if !c.warnings.isEmpty {
-                    Card(title: "Notes on this checkup") {
+                    Card(title: "Notes on this checkup", bookmarkAccent: Theme.amberWarning) {
                         ForEach(c.warnings, id: \.self) { w in
-                            Text("• " + w).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            Text("• " + w)
+                                .font(.callout)
+                                .foregroundStyle(Theme.paperInk)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
                 if !c.findings.isEmpty { topFindings(c) }
             } else if model.ready {
-                Card {
-                    Text("Dr Robot has not checked this phone yet.").font(.title3)
-                    Text("A quick check takes about half a minute and changes nothing on the phone.")
-                        .foregroundStyle(.secondary)
-                    Button {
-                        Task { await model.checkup(full: false) }
-                    } label: {
-                        Label("Check my phone", systemImage: "play.fill")
+                Card(bookmarkAccent: Theme.coralAccent) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Ready for a checkup")
+                            .font(.title2.weight(.bold))
+                        Text("A quick check takes about half a minute and changes nothing on the phone.")
+                            .font(.body)
+                            .foregroundStyle(Theme.paperSecondaryInk)
+                        Button {
+                            Task { await model.checkup(full: false) }
+                        } label: {
+                            Label("Check my phone", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .padding(.top, 4)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .padding(.top, 4)
                 }
             }
+        }
+    }
+
+    // MARK: - Health Verdict Hero
+
+    private func healthScore(_ c: Checkup) -> Int {
+        var score = 100
+        for f in c.findings {
+            switch f.severity {
+            case .critical: score -= 28
+            case .high: score -= 14
+            case .medium: score -= 6
+            case .low: score -= 2
+            case .info: break
+            }
+        }
+        return max(10, min(100, score))
+    }
+
+    private func healthVerdict(_ c: Checkup) -> (headline: String, subtitle: String, color: Color, badge: String) {
+        let urgent = c.findings.filter { $0.severity >= .high }.count
+        if c.findings.isEmpty {
+            return ("Phone looks healthy", "No issues were flagged in this checkup.", Theme.tealHealthy, "Healthy")
+        } else if urgent > 0 {
+            return ("\(urgent) urgent \(urgent == 1 ? "item needs" : "items need") attention",
+                    "\(c.findings.count) total findings · Review fixes or open Findings for details.",
+                    Theme.coralAccent, "Action")
+        } else {
+            return ("Mostly healthy",
+                    "\(c.findings.count) minor \(c.findings.count == 1 ? "note" : "notes") found — nothing urgent.",
+                    Theme.amberWarning, "Fair")
+        }
+    }
+
+    func healthHeroCard(_ c: Checkup) -> some View {
+        let score = healthScore(c)
+        let verdict = healthVerdict(c)
+        return Card(bookmarkAccent: verdict.color) {
+            HStack(alignment: .center, spacing: 20) {
+                HealthGaugeRing(score: score, statusColor: verdict.color, label: verdict.badge)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(c.device.displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.paperSecondaryInk)
+                    Text(verdict.headline)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(Theme.paperInk)
+                    Text(verdict.subtitle)
+                        .font(.callout)
+                        .foregroundStyle(Theme.paperSecondaryInk)
+                }
+
+                Spacer(minLength: 8)
+
+                if !c.findings.isEmpty {
+                    Button("Review fixes") { model.goToFixes() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
+            }
+
+            Divider()
+                .padding(.vertical, 2)
+
+            SeverityBarChart(findings: c.findings)
+        }
+    }
+
+    // MARK: - 4-Up System Vitals Grid
+
+    func vitalsGridCard(_ c: Checkup) -> some View {
+        let d = c.device
+        let columns = [GridItem(.adaptive(minimum: 185), spacing: 12)]
+
+        return Card(title: "System vitals") {
+            LazyVGrid(columns: columns, spacing: 12) {
+                if let s = c.storage {
+                    let pct = Int((s.usedFraction * 100).rounded())
+                    VitalMeterTile(
+                        icon: "internaldrive",
+                        title: "Storage",
+                        value: "\(pct)% used",
+                        detail: "\(fmtBytes(s.freeBytes)) free of \(fmtBytes(s.totalBytes))",
+                        fraction: s.usedFraction,
+                        tint: s.usedFraction > 0.88 ? Theme.coralAccent : (s.usedFraction > 0.75 ? Theme.amberWarning : Theme.tealHealthy)
+                    )
+                }
+
+                if c.memory.totalKB > 0 {
+                    let usedRatio = 1.0 - (Double(c.memory.availableKB) / Double(c.memory.totalKB))
+                    VitalMeterTile(
+                        icon: "memorychip",
+                        title: "Memory",
+                        value: "\(fmtKB(c.memory.availableKB)) free",
+                        detail: "of \(fmtKB(c.memory.totalKB)) total",
+                        fraction: usedRatio,
+                        tint: usedRatio > 0.85 ? Theme.amberWarning : Theme.tealHealthy
+                    )
+                }
+
+                if let b = c.battery {
+                    let levelVal = b.level.map { "\($0)%" } ?? "—"
+                    let levelFrac = b.level.map { Double($0) / 100.0 }
+                    let temp = b.temperatureC.map { String(format: " · %.1f°C", $0) } ?? ""
+                    VitalMeterTile(
+                        icon: "battery.75",
+                        title: "Battery",
+                        value: levelVal,
+                        detail: (b.health.isEmpty ? "Unknown health" : b.health) + temp,
+                        fraction: levelFrac,
+                        tint: (b.level ?? 100) < 20 ? Theme.coralAccent : Theme.tealHealthy
+                    )
+                }
+
+                VitalMeterTile(
+                    icon: "lock.shield",
+                    title: "Security patch",
+                    value: d.securityPatch.isEmpty ? "Unknown" : d.securityPatch,
+                    detail: "Android \(d.androidVersion)",
+                    fraction: nil,
+                    tint: d.suPresent ? Theme.coralAccent : Theme.slateLow
+                )
+            }
+
+            DisclosureGroup("Device & integrity details", isExpanded: $showSpecs) {
+                let loader = d.bootloaderLocked.map { $0 ? "locked" : "unlocked" } ?? "unknown"
+                VStack(alignment: .leading, spacing: 6) {
+                    fact("Android", "\(d.androidVersion) (API \(d.apiLevel))")
+                    fact("Software integrity", "verified boot \(d.verifiedBootState.isEmpty ? "unknown" : d.verifiedBootState) · bootloader \(loader)\(d.suPresent ? " · rooted" : "")")
+                    fact("Checked", fmtDate(c.startedAt) + " · \(c.full ? "full" : "quick") check")
+                }
+                .padding(.top, 8)
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(Theme.paperSecondaryInk)
         }
     }
 
     func fact(_ label: String, _ value: String) -> some View {
-        LabeledContent(label) { Text(value).textSelection(.enabled) }
-    }
-
-    func deviceCard(_ c: Checkup) -> some View {
-        let d = c.device
-        let loader = d.bootloaderLocked.map { $0 ? "locked" : "unlocked" } ?? "unknown"
-        return Card(title: d.displayName) {
-            VStack(alignment: .leading, spacing: 6) {
-                fact("Android", "\(d.androidVersion) (API \(d.apiLevel))")
-                fact("Security patch", d.securityPatch.isEmpty ? "unknown" : d.securityPatch)
-                fact("Software integrity", "verified boot \(d.verifiedBootState.isEmpty ? "unknown" : d.verifiedBootState) · bootloader \(loader)\(d.suPresent ? " · rooted" : "")")
-                if c.memory.totalKB > 0 { fact("Memory", "\(fmtKB(c.memory.availableKB)) available of \(fmtKB(c.memory.totalKB))") }
-                if let s = c.storage {
-                    fact("Storage", String(format: "%@ free of %@ (%.0f%% used)", fmtBytes(s.freeBytes), fmtBytes(s.totalBytes), s.usedFraction * 100))
-                }
-                if let b = c.battery { fact("Battery", batteryText(b)) }
-                fact("Checked", fmtDate(c.startedAt) + " · \(c.full ? "full" : "quick") check")
-            }
-        }
-    }
-
-    func batteryText(_ b: BatteryInfo) -> String {
-        let level = b.level.map { "\($0)%" } ?? "?"
-        var text = "\(level) · health \(b.health.isEmpty ? "unknown" : b.health)"
-        if let t = b.temperatureC { text += String(format: " · %.1f°C", t) }
-        return text
-    }
-
-    func scoreCard(_ c: Checkup) -> some View {
-        Card(title: "At a glance") {
-            HStack(spacing: 10) {
-                ForEach(Severity.allCases.reversed(), id: \.self) { s in
-                    let n = c.findings.filter { $0.severity == s }.count
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(n)).font(.system(size: 26, weight: .semibold, design: .rounded))
-                        Text(s.badge).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(SeverityBadge(severity: s).color.opacity(n > 0 ? 0.14 : 0.04)))
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            if c.findings.isEmpty {
-                Text("Nothing to worry about — no issues found in this checkup.")
-                    .font(.title3).foregroundStyle(.green)
-            }
+        LabeledContent(label) {
+            Text(value)
+                .foregroundStyle(Theme.paperInk)
+                .textSelection(.enabled)
         }
     }
 
     func changesCard(_ d: LedgerDiff) -> some View {
-        // Nothing to compare with yet — listing every finding as "new" would only repeat the card below.
         let first = !d.new.isEmpty && d.persisting.isEmpty && d.resolved.isEmpty
             && d.regressed.isEmpty && d.reopened.isEmpty
         return Card(title: first ? "First checkup of this phone" : "Since the last checkup") {
             if first {
                 Text("Nothing to compare it with yet. From the next check on, this is where Dr Robot shows what is new, what went away and what came back.")
-                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                    .foregroundStyle(Theme.paperSecondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 changesList(d)
@@ -112,26 +213,27 @@ struct OverviewView: View {
             ForEach(d.alerts, id: \.id) { i in
                 HStack(alignment: .top, spacing: 8) {
                     SeverityBadge(severity: i.severity)
-                    Text(i.title)
+                    Text(i.title).font(.body)
                 }
             }
         }
     }
 
     func topFindings(_ c: Checkup) -> some View {
-        Card(title: "What was found") {
-            ForEach(c.findings.prefix(6)) { f in
-                HStack(alignment: .top, spacing: 10) {
+        Card(title: "Top findings", bookmarkAccent: Theme.coralAccent) {
+            ForEach(c.findings.prefix(5)) { f in
+                HStack(alignment: .center, spacing: 10) {
                     SeverityBadge(severity: f.severity)
                     Text(f.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Theme.paperInk)
                 }
             }
-            if c.findings.count > 6 {
-                Text("and \(c.findings.count - 6) more — see Findings in the sidebar.")
-                    .font(.callout).foregroundStyle(.secondary)
+            if c.findings.count > 5 {
+                Text("and \(c.findings.count - 5) more — open Findings in the sidebar.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.paperSecondaryInk)
             }
-            Button("Review fixes") { model.goToFixes() }
-                .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 4)
         }
     }
 }
@@ -139,19 +241,23 @@ struct OverviewView: View {
 extension OverviewView {
     /// The file check needs no phone — say so where someone without one is looking.
     var macFilesPointer: some View {
-        Card {
-            HStack(alignment: .top, spacing: 12) {
+        Card(bookmarkAccent: Theme.tealHealthy) {
+            HStack(alignment: .center, spacing: 14) {
                 Image(systemName: RootView.Section.files.symbol)
-                    .font(.title2).foregroundStyle(.teal)
+                    .font(.title)
+                    .foregroundStyle(Theme.tealHealthy)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("No phone at hand? Check this Mac instead.").font(.headline)
-                    Text("Dr Robot can look through Downloads, Documents and Desktop for files that are not what they seem, and at what starts automatically. It changes nothing until you say so.")
-                        .font(.callout).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No phone at hand? Check this Mac instead.")
+                        .font(.headline)
+                    Text("Dr Robot can scan Downloads, Documents and Desktop for disguised files and startup items. Nothing changes until you say so.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.paperSecondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Button("Open Mac files") { model.section = .files }
+                    .buttonStyle(.bordered)
             }
         }
     }
@@ -162,7 +268,7 @@ struct SetupView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Card(title: "Getting connected") {
+        Card(title: "Getting connected", bookmarkAccent: Theme.coralAccent) {
             SetupRow(done: model.consent.allowsReading,
                      title: "Dr Robot may read the phone",
                      detail: "Dr Robot reads the phone over USB and keeps everything on this Mac. Nothing is uploaded.",
@@ -170,19 +276,21 @@ struct SetupView: View {
             Divider()
             SetupRow(done: model.adbAvailable,
                      title: "Google's platform-tools (adb)",
-                     detail: "Dr Robot talks to Android phones through Google's official adb tool. It is not bundled. Install it once, straight from Google — Dr Robot checks the download against the checksum Google publishes.",
+                     detail: "Dr Robot talks to Android phones through Google's official adb tool. Install it once, straight from Google — verified against Google's checksum.",
                      action: ("Install from Google", { Task { await model.installPlatformTools() } }))
             if !model.adbAvailable {
                 HStack {
                     Button("Open Google's download page") { model.openDownloadPage() }
-                    Text("or download it yourself to ~/Android/platform-tools").font(.caption).foregroundStyle(.secondary)
+                    Text("or download it yourself to ~/Android/platform-tools")
+                        .font(.callout)
+                        .foregroundStyle(Theme.paperSecondaryInk)
                 }
                 .padding(.leading, 36)
             }
             Divider()
             SetupRow(done: !model.devices.isEmpty,
                      title: "Phone connected by USB",
-                     detail: "Plug the phone in with its cable. Then turn on developer options: Settings → About phone → Software information → tap Build number seven times.")
+                     detail: "Plug the phone in with its cable. Turn on developer options: Settings → About phone → Software information → tap Build number seven times.")
             Divider()
             SetupRow(done: model.ready,
                      title: "USB debugging switched on and allowed",
@@ -199,18 +307,24 @@ struct FindingsView: View {
         Page("Findings") {
             if let c = model.checkup {
                 if c.findings.isEmpty {
-                    Card {
-                        Text("Nothing to worry about — no issues found in this checkup.").font(.title3)
+                    Card(bookmarkAccent: Theme.tealHealthy) {
+                        Label("Nothing to worry about — no issues found in this checkup.", systemImage: "checkmark.seal.fill")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(Theme.tealHealthy)
                     }
                 }
                 ForEach(Severity.allCases.reversed().filter { s in c.findings.contains { $0.severity == s } }, id: \.self) { s in
                     let items = c.findings.filter { $0.severity == s }
-                    Card(title: "\(s.badge) (\(items.count))") {
+                    Card(title: "\(s.badge) (\(items.count))", bookmarkAccent: Theme.severityColor(s)) {
                         ForEach(items) { FindingRow(finding: $0) }
                     }
                 }
             } else {
-                Card { Text("Check the phone first — the Findings tab fills in as soon as Dr Robot has read it.").foregroundStyle(.secondary) }
+                Card {
+                    Text("Check the phone first — the Findings tab fills in as soon as Dr Robot has read it.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.paperSecondaryInk)
+                }
             }
         }
     }
@@ -224,17 +338,22 @@ struct FindingRow: View {
     var body: some View {
         DisclosureGroup(isExpanded: $open) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(finding.whatItMeans).fixedSize(horizontal: false, vertical: true)
+                Text(finding.whatItMeans)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
                 if !finding.evidence.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 4) {
                         ForEach(finding.evidence, id: \.self) { e in
-                            Text("• " + e).font(.callout).foregroundStyle(.secondary)
+                            Text("• " + e)
+                                .font(.callout)
+                                .foregroundStyle(Theme.paperSecondaryInk)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
                 if !finding.whatYouCanDo.isEmpty {
-                    Text("What you can do: " + finding.whatYouCanDo).font(.callout)
+                    Text("What you can do: " + finding.whatYouCanDo)
+                        .font(.callout.weight(.medium))
                 }
                 ForEach(finding.fixes) { fix in
                     Divider()
@@ -254,9 +373,14 @@ struct FindingRow: View {
             HStack(alignment: .top, spacing: 10) {
                 SeverityBadge(severity: finding.severity)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(finding.title).fontWeight(.medium)
+                    Text(finding.title)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.paperInk)
                     if let e = finding.evidence.first {
-                        Text(e).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(e)
+                            .font(.callout)
+                            .foregroundStyle(Theme.paperSecondaryInk)
+                            .lineLimit(1)
                     }
                 }
             }

@@ -1,30 +1,23 @@
 import SwiftUI
 import DrRobotCore
 
-// Shared building blocks — deliberately plain, system-colored, VoiceOver-friendly.
+// Shared building blocks — Titanium Editorial paper-on-titanium styling,
+// high-contrast readable typography, and VoiceOver-friendly labels.
 
 struct SeverityBadge: View {
     let severity: Severity
 
     var body: some View {
         Text(severity.badge)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.18), in: Capsule())
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.14), in: Capsule())
             .foregroundStyle(color)
             .accessibilityLabel("\(severity.label) severity")
     }
 
-    var color: Color {
-        switch severity {
-        case .critical: return .red
-        case .high: return .orange
-        case .medium: return Color(red: 0.70, green: 0.47, blue: 0)
-        case .low: return .blue
-        case .info: return .secondary
-        }
-    }
+    var color: Color { Theme.severityColor(severity) }
 }
 
 struct ClassBadge: View {
@@ -32,24 +25,24 @@ struct ClassBadge: View {
 
     var body: some View {
         Text(cls.title)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.16), in: Capsule())
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.14), in: Capsule())
             .foregroundStyle(color)
     }
 
     var color: Color {
         switch cls {
-        case .safe: return .green
-        case .reversible: return .orange
-        case .irreversible: return .red
-        case .manual: return .blue
+        case .safe: return Theme.tealHealthy
+        case .reversible: return Theme.amberWarning
+        case .irreversible: return Theme.coralAccent
+        case .manual: return Theme.slateLow
         }
     }
 }
 
-/// A scrolling page with a large title — the layout of every detail screen.
+/// A scrolling page on the brushed Titanium canvas with crisp white editorial header.
 struct Page<Content: View>: View {
     let title: String
     @ViewBuilder var content: () -> Content
@@ -60,29 +53,60 @@ struct Page<Content: View>: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(title).font(.largeTitle.bold())
-                content()
+        ZStack {
+            Theme.titaniumGradient
+                .ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(title)
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.bottom, 2)
+                    content()
+                }
+                .padding(24)
+                .frame(maxWidth: 960, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
+/// Warm archival paper card resting on the titanium canvas.
 struct Card<Content: View>: View {
     var title: String? = nil
+    var bookmarkAccent: Color? = nil
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let title { Text(title).font(.headline) }
+        VStack(alignment: .leading, spacing: 12) {
+            if let title {
+                HStack(spacing: 10) {
+                    if let accent = bookmarkAccent {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(accent)
+                            .frame(width: 4, height: 20)
+                    }
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Theme.paperInk)
+                }
+            }
             content()
         }
-        .padding(14)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .foregroundStyle(Theme.paperInk)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.paperSurface)
+                .shadow(color: Color.black.opacity(0.24), radius: 12, x: 0, y: 5)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Theme.paperHairline, lineWidth: 1)
+        )
     }
 }
 
@@ -93,18 +117,24 @@ struct SetupRow: View {
     var action: (label: String, handler: () -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 14) {
             Image(systemName: done ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(done ? Color.green : Color.orange)
+                .foregroundStyle(done ? Theme.tealHealthy : Theme.amberWarning)
                 .font(.title2)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline)
-                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(Theme.paperInk)
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(Theme.paperSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if let action, !done {
                 Button(action.label, action: action.handler)
+                    .buttonStyle(.borderedProminent)
             }
         }
         .accessibilityElement(children: .combine)
@@ -119,29 +149,41 @@ struct FixSummary: View {
     var showUndoNote: Bool = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if showClass { ClassBadge(cls: fix.cls) }
                 if fix.cautionNote != nil {
-                    Text("Think first").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    Text("Think first")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.amberWarning)
                 }
             }
-            Text(fix.detail).font(.callout).foregroundStyle(.secondary)
+            Text(fix.detail)
+                .font(.callout)
+                .foregroundStyle(Theme.paperSecondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
             if let caution = fix.cautionNote {
-                Text(caution).font(.callout).italic().foregroundStyle(.secondary)
+                Text(caution)
+                    .font(.callout)
+                    .italic()
+                    .foregroundStyle(Theme.paperSecondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if fix.cls == .irreversible {
                 Label("This cannot be undone.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout.weight(.semibold)).foregroundStyle(.red)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Theme.coralAccent)
             } else if showUndoNote && !fix.undo.isEmpty {
-                Text("Can be undone from the Issues tab.").font(.caption).foregroundStyle(.secondary)
+                Text("Can be undone from the Issues tab.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.paperSecondaryInk)
             }
             if !fix.steps.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(fix.steps.enumerated()), id: \.offset) { i, step in
-                        Text("\(i + 1). \(step)").font(.callout)
+                        Text("\(i + 1). \(step)")
+                            .font(.callout)
+                            .foregroundStyle(Theme.paperInk)
                     }
                 }
             }
@@ -156,11 +198,14 @@ extension View {
             if model.busy || model.installingTools {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(model.progress).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    Text(model.progress)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 16).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.bar)
+                .background(.regularMaterial)
             }
         }
     }
@@ -171,17 +216,18 @@ extension View {
     func infoBanner(_ model: AppModel) -> some View {
         overlay(alignment: .top) {
             if let m = model.message {
-                Text(m)
-                    .font(.callout)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                Label(m, systemImage: "checkmark.circle.fill")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 16).padding(.vertical, 9)
                     .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 8)
+                    .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 3)
+                    .padding(.top, 12)
                     .task {
                         try? await Task.sleep(nanoseconds: 6_000_000_000)
                         model.message = nil
                     }
             }
         }
-        .animation(.default, value: model.message)
+        .animation(.easeInOut(duration: 0.2), value: model.message)
     }
 }

@@ -26,22 +26,42 @@ struct RootView: View {
             case .screenshots: return "camera"
             }
         }
+
+        static var diagnose: [Section] { [.overview, .triage, .findings] }
+        static var repair: [Section] { [.fix, .debloat, .malware, .issues] }
+        static var tools: [Section] { [.files, .screenshots, .report] }
+    }
+
+    private var deviceSubtitle: String {
+        if let d = model.currentDevice {
+            return "\(d.displayName) · \(d.state.rawValue)"
+        }
+        return "No phone connected"
     }
 
     var body: some View {
         NavigationSplitView {
-            List(Section.allCases, selection: $model.section) { s in
-                Label(s.rawValue, systemImage: s.symbol)
-                    .badge(badge(for: s))
-                    .accessibilityLabel(s.rawValue)
+            List(selection: $model.section) {
+                SwiftUI.Section("Diagnose") {
+                    ForEach(Section.diagnose) { s in sidebarRow(s) }
+                }
+                SwiftUI.Section("Repair & Clean") {
+                    ForEach(Section.repair) { s in sidebarRow(s) }
+                }
+                SwiftUI.Section("Mac & Tools") {
+                    ForEach(Section.tools) { s in sidebarRow(s) }
+                }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 215)
+            .navigationSplitViewColumnWidth(min: 205, ideal: 225)
         } detail: {
             detail
+                .navigationTitle(model.section?.rawValue ?? "Dr Robot")
+                .navigationSubtitle(deviceSubtitle)
                 .workIndicator(model)
                 .infoBanner(model)
         }
+        .tint(Theme.coralAccent)
         .toolbar { toolbarContent }
         .sheet(isPresented: $model.showAnalysisConsent) {
             ConsentView(kind: .analysis).environmentObject(model)
@@ -62,6 +82,13 @@ struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+    }
+
+    private func sidebarRow(_ s: Section) -> some View {
+        Label(s.rawValue, systemImage: s.symbol)
+            .badge(badge(for: s))
+            .tag(s)
+            .accessibilityLabel(s.rawValue)
     }
 
     @ViewBuilder var detail: some View {
@@ -173,7 +200,7 @@ struct ConsentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: words.icon)
-                .font(.system(size: 44)).foregroundStyle(.teal)
+                .font(.system(size: 44)).foregroundStyle(Theme.coralAccent)
                 .accessibilityHidden(true)
             Text(words.title)
                 .font(.title2).bold()
