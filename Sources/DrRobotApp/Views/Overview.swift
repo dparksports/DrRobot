@@ -16,7 +16,6 @@ struct OverviewView: View {
             }
             if !model.adbAvailable || model.currentDevice == nil || !model.ready {
                 SetupView()
-                WifiCard()
             }
             if let c = model.checkup {
                 healthHeroCard(c)
