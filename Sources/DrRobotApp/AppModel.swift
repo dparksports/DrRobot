@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
     @Published var section: RootView.Section? = .overview
     @Published var busy = false
     @Published var progress = ""
+    @Published var fullDiagnosisComplete = false
     @Published var checkup: Checkup?
     @Published var diff: LedgerDiff?
     @Published var reportPath: String?
@@ -202,6 +203,7 @@ final class AppModel: ObservableObject {
         guard let device = currentDevice else { errorMessage = "No phone is connected."; return }
         guard device.state == .ready else { errorMessage = "Accept the USB-debugging prompt on the phone, then try again."; return }
         busy = true
+        fullDiagnosisComplete = false
         progress = "Starting…"
         defer { busy = false }
         let r = await Engine.checkup(adb: Adb(), device: device, full: full, dataDir: dataDir,
@@ -212,7 +214,12 @@ final class AppModel: ObservableObject {
         rebuildPlan()
         refreshIssues()
         refreshDebloatHistory()
-        message = r.checkup.findings.isEmpty ? "Nothing to worry about." : nil
+        if full {
+            fullDiagnosisComplete = true
+            message = nil
+        } else {
+            message = r.checkup.findings.isEmpty ? "Nothing to worry about." : nil
+        }
     }
 
     func rebuildPlan() {
@@ -612,6 +619,26 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func openSystemUpdateOnPhone() async {
+        guard !busy, let serial = selectedSerial, ready else { return }
+        let ok = await Wireless.openSystemUpdateOnPhone(adb: Adb(), serial: serial, dataDir: dataDir)
+        if ok {
+            message = "Opened System Update on the phone — tap Download & install there to apply pending updates."
+        } else {
+            errorMessage = "Could not open System Update automatically. Open Settings → System → System update on the phone."
+        }
+    }
+
+    func openSecuritySettingsOnPhone() async {
+        guard !busy, let serial = selectedSerial, ready else { return }
+        let ok = await Wireless.openSecuritySettingsOnPhone(adb: Adb(), serial: serial, dataDir: dataDir)
+        if ok {
+            message = "Opened Security & Play System Update on the phone."
+        } else {
+            errorMessage = "Could not open Security Settings on the phone."
+        }
+    }
+
     func clearSharedWifi() {
         wifiSavedNetworks = []
         wifiSelectedSSID = ""
@@ -669,6 +696,10 @@ final class AppModel: ObservableObject {
     func openDownloadPage() { NSWorkspace.shared.open(PlatformTools.pageURL) }
 
     func goToFixes() { section = .fix }
+    func viewFullDiagnosis() {
+        fullDiagnosisComplete = false
+        section = .findings
+    }
 
     /// The phone's transport: the real adb when it exists.
     private func adbForPhone() -> Adb { Adb() }

@@ -296,19 +296,68 @@ public enum MacWifi {
 
 extension Wireless {
     /// Sends the Mac's Wi-Fi credentials to a USB-connected Android 11+ phone
-    /// via `cmd wifi connect-network`. Password is never written to the audit log.
+    /// via `cmd wifi connect-network`. Turns Wi-Fi ON first and retries WPA3
+    /// if WPA2 is rejected. Password is never written to the audit log or UI.
     public static func joinMacWifiOverUSB(adb: Adb, serial: String, ssid: String, password: String, dataDir: String) async -> Outcome {
         let audit = Audit(dataDir: dataDir)
-        guard let r = await adb.shell(serial, ["cmd", "wifi", "connect-network", ssid, "wpa2", password], timeout: 20) else {
-            return Outcome(ok: false, addr: nil, serial: serial, note: "Could not reach the phone over USB — scan the QR code above instead.")
+        _ = await adb.shell(serial, ["cmd", "wifi", "set-wifi-enabled", "enabled"], timeout: 10)
+
+        var lastOut = ""
+        var lastCode: Int32 = 1
+        for security in ["wpa2", "wpa3"] {
+            guard let r = await adb.shell(serial, ["cmd", "wifi", "connect-network", ssid, security, password], timeout: 20) else {
+                return Outcome(ok: false, addr: nil, serial: serial, note: "Could not reach the phone over USB — scan the QR code above instead.")
+            }
+            lastCode = r.code
+            lastOut = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = lastOut.localizedLowercase
+            if r.ok && !lower.contains("error") && !lower.contains("fail") && !lower.contains("exception") && !lower.contains("unknown command") {
+                let note = "Asked the phone to join “\(ssid)” over USB (\(security.uppercased()))."
+                audit.record(AuditEvent(serial: serial, fixID: "wifi-join", phase: "wireless",
+                                        command: ["cmd", "wifi", "connect-network", ssid, security, "<redacted>"], exitCode: r.code, ok: true, verified: nil, note: note))
+                return Outcome(ok: true, addr: nil, serial: serial, note: note)
+            }
         }
-        let ok = r.ok && !r.out.localizedLowercase.contains("error") && !r.out.localizedLowercase.contains("fail")
-        let note = ok
-            ? "Asked the phone to join “\(ssid)” over USB."
-            : "The phone could not join automatically over USB — scan the QR code above with the phone's Camera instead."
+
+        let safeDetail = lastOut
+            .replacingOccurrences(of: password, with: "<redacted>")
+            .components(separatedBy: .newlines)
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
+        let detailSuffix = safeDetail.isEmpty ? "" : " (\(safeDetail))"
+        let note = "The phone could not join automatically over USB\(detailSuffix) — scan the QR code or use Copy Name / Copy Password + Open Wi-Fi Settings."
         audit.record(AuditEvent(serial: serial, fixID: "wifi-join", phase: "wireless",
-                                command: ["cmd", "wifi", "connect-network", ssid, "wpa2", "<redacted>"], exitCode: r.code, ok: ok, verified: nil, note: note))
-        return Outcome(ok: ok, addr: nil, serial: serial, note: note)
+                                command: ["cmd", "wifi", "connect-network", ssid, "wpa2/wpa3", "<redacted>"], exitCode: lastCode, ok: false, verified: nil, note: note))
+        return Outcome(ok: false, addr: nil, serial: serial, note: note)
+    }
+
+    /// Opens Android's System Update screen over USB (falling back to About Phone
+    /// on OEMs that hide SYSTEM_UPDATE_SETTINGS).
+    public static func openSystemUpdateOnPhone(adb: Adb, serial: String, dataDir: String) async -> Bool {
+        let audit = Audit(dataDir: dataDir)
+        for action in ["android.settings.SYSTEM_UPDATE_SETTINGS", "android.settings.DEVICE_INFO_SETTINGS"] {
+            if let r = await adb.shell(serial, ["am", "start", "-a", action], timeout: 10),
+               r.ok,
+               !r.out.localizedLowercase.contains("error:"),
+               !r.out.localizedLowercase.contains("unable to resolve") {
+                audit.record(AuditEvent(serial: serial, fixID: "system-update", phase: "triage",
+                                        command: ["am", "start", "-a", action], exitCode: r.code, ok: true, verified: nil, note: "Opened \(action) on phone."))
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Opens Android's Security & Play System Update screen over USB.
+    public static func openSecuritySettingsOnPhone(adb: Adb, serial: String, dataDir: String) async -> Bool {
+        let audit = Audit(dataDir: dataDir)
+        guard let r = await adb.shell(serial, ["am", "start", "-a", "android.settings.SECURITY_SETTINGS"], timeout: 10),
+              r.ok,
+              !r.out.localizedLowercase.contains("error:") else {
+            return false
+        }
+        audit.record(AuditEvent(serial: serial, fixID: "security-settings", phase: "triage",
+                                command: ["am", "start", "-a", "android.settings.SECURITY_SETTINGS"], exitCode: r.code, ok: true, verified: nil, note: "Opened SECURITY_SETTINGS on phone."))
+        return true
     }
 
     /// Opens Android's Wi-Fi Settings screen over USB so users on low-end phones

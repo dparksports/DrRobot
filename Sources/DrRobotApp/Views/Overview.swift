@@ -6,6 +6,7 @@ import DrRobotCore
 struct OverviewView: View {
     @EnvironmentObject var model: AppModel
     @PlainState private var showSpecs = false
+    @PlainState private var confirmSystemUpdate = false
 
     var body: some View {
         Page("Overview") {
@@ -21,6 +22,7 @@ struct OverviewView: View {
             if let c = model.checkup {
                 healthHeroCard(c)
                 vitalsGridCard(c)
+                securityUpdateCard(c)
                 if let d = model.diff { changesCard(d) }
                 if !c.warnings.isEmpty {
                     Card(title: "Notes on this checkup", bookmarkAccent: Theme.amberWarning) {
@@ -41,17 +43,35 @@ struct OverviewView: View {
                         Text("A quick check takes about half a minute and changes nothing on the phone.")
                             .font(.body)
                             .foregroundStyle(Theme.paperSecondaryInk)
-                        Button {
-                            Task { await model.checkup(full: false) }
-                        } label: {
-                            Label("Check my phone", systemImage: "play.fill")
+                        HStack(spacing: 12) {
+                            Button {
+                                Task { await model.checkup(full: false) }
+                            } label: {
+                                Label("Quick check", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+
+                            Button {
+                                Task { await model.checkup(full: true) }
+                            } label: {
+                                Label("Full diagnosis", systemImage: "stethoscope")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
                         .padding(.top, 4)
                     }
                 }
             }
+        }
+        .alert("Open System Update on your phone?", isPresented: $confirmSystemUpdate) {
+            Button("Cancel", role: .cancel) {}
+            Button("Open Update Screen") {
+                Task { await model.openSystemUpdateOnPhone() }
+            }
+        } message: {
+            Text("Dr Robot will open the phone's official System Update screen so you can confirm and install any pending Android or security updates. Keep the phone plugged in and on Wi-Fi.")
         }
     }
 
@@ -188,6 +208,48 @@ struct OverviewView: View {
             }
             .font(.callout.weight(.medium))
             .foregroundStyle(Theme.paperSecondaryInk)
+        }
+    }
+
+    func securityUpdateCard(_ c: Checkup) -> some View {
+        let patch = c.device.securityPatch.isEmpty ? "Unknown" : c.device.securityPatch
+        let storageOK = (c.storage?.freeBytes ?? 0) >= 3_000_000_000
+        let batteryOK = (c.battery?.level ?? 100) >= 30
+
+        return Card(title: "Security update", bookmarkAccent: Theme.slateLow) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Current security patch: \(patch)")
+                    .font(.headline)
+                    .foregroundStyle(Theme.paperInk)
+
+                HStack(spacing: 16) {
+                    Label(storageOK ? "Storage ready" : "Low storage (<3 GB free)",
+                          systemImage: storageOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(storageOK ? Theme.tealHealthy : Theme.amberWarning)
+
+                    Label(batteryOK ? "Battery ready" : "Low battery (<30%)",
+                          systemImage: batteryOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.callout)
+                        .foregroundStyle(batteryOK ? Theme.tealHealthy : Theme.amberWarning)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        confirmSystemUpdate = true
+                    } label: {
+                        Label("Apply Pending Security Updates…", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy || !model.ready)
+
+                    Button("Play System Update") {
+                        Task { await model.openSecuritySettingsOnPhone() }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.busy || !model.ready)
+                }
+            }
         }
     }
 

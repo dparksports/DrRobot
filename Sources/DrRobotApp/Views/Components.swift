@@ -212,10 +212,47 @@ extension View {
 }
 
 extension View {
-    /// A short confirmation ("Saved", "Done") that fades out on its own.
+    /// A short confirmation ("Saved", "Done") or a persistent "Full diagnosis is complete"
+    /// banner with a button to view the full diagnosis without auto-jumping.
     func infoBanner(_ model: AppModel) -> some View {
         overlay(alignment: .top) {
-            if let m = model.message {
+            if model.fullDiagnosisComplete {
+                HStack(spacing: 14) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.title3)
+                        .foregroundStyle(Theme.tealHealthy)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Full diagnosis is complete")
+                            .font(.headline)
+                            .foregroundStyle(Theme.paperInk)
+                        if let c = model.checkup {
+                            Text("\(c.findings.count) finding\(c.findings.count == 1 ? "" : "s") ready to review.")
+                                .font(.callout)
+                                .foregroundStyle(Theme.paperSecondaryInk)
+                        }
+                    }
+                    Button("See full diagnosis") {
+                        model.viewFullDiagnosis()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Dismiss") {
+                        model.fullDiagnosisComplete = false
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Theme.paperSurface)
+                        .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 4)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Theme.paperHairline, lineWidth: 1)
+                )
+                .padding(.top, 12)
+            } else if let m = model.message {
                 Label(m, systemImage: "checkmark.circle.fill")
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 16).padding(.vertical, 9)
@@ -229,5 +266,6 @@ extension View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.message)
+        .animation(.easeInOut(duration: 0.2), value: model.fullDiagnosisComplete)
     }
 }

@@ -157,13 +157,14 @@ struct RootView: View {
                 .disabled(model.busy || !model.ready)
                 .help("Quick check — about half a minute, read-only (⌘R)")
 
-                Menu("Full check") {
-                    Button("Run a full check (a few minutes)") {
-                        Task { await model.checkup(full: true) }
-                    }
+                Button {
+                    Task { await model.checkup(full: true) }
+                } label: {
+                    Label("Full diagnosis", systemImage: "stethoscope")
                 }
+                .labelStyle(.titleAndIcon)
                 .disabled(model.busy || !model.ready)
-                .help("Adds battery, background activity and network detail")
+                .help("Run a full diagnosis — adds battery, background activity and network detail")
             }
 
             Button {
