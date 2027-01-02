@@ -94,6 +94,10 @@ final class AppModel: ObservableObject {
     @Published var wifiSearched = false
     /// The Wi-Fi this Mac is on, when macOS is willing to say.
     @Published var wifiMacName: String?
+    /// In-memory-only Wi-Fi QR payload & password for helping the phone join this Mac's Wi-Fi.
+    @Published var wifiShareSSID: String?
+    @Published var wifiShareQRPayload: String?
+    private var wifiSharePassword: String?
 
     let dataDir: String
     private var poll: Task<Void, Never>?
@@ -512,6 +516,46 @@ final class AppModel: ObservableObject {
         } else {
             errorMessage = o.note
         }
+    }
+
+    /// User-initiated: reads this Mac's Wi-Fi SSID + Keychain password into memory
+    /// to render a standard Android Wi-Fi QR code (never saved to disk or logged).
+    func shareMacWifi() async {
+        guard !busy else { return }
+        busy = true
+        progress = "Reading this Mac's Wi-Fi name…"
+        defer { busy = false }
+
+        guard let ssid = await MacWifi.currentNetworkName() else {
+            errorMessage = "This Mac does not appear to be on a Wi-Fi network (or macOS would not share the network name)."
+            return
+        }
+        wifiMacName = ssid
+        progress = "Waiting for Keychain permission for “\(ssid)”…"
+        guard let pw = await MacWifi.wifiPassword(ssid: ssid) else {
+            errorMessage = "Could not read the password for “\(ssid)” from macOS Keychain."
+            return
+        }
+        wifiShareSSID = ssid
+        wifiSharePassword = pw
+        wifiShareQRPayload = MacWifi.qrPayload(ssid: ssid, password: pw)
+    }
+
+    func clearSharedWifi() {
+        wifiShareSSID = nil
+        wifiSharePassword = nil
+        wifiShareQRPayload = nil
+    }
+
+    /// Sends the in-memory Mac Wi-Fi credentials to a USB-ready phone.
+    func joinPhoneToMacWifiOverUSB() async {
+        guard !busy, let serial = selectedSerial, ready,
+              let ssid = wifiShareSSID, let pw = wifiSharePassword else { return }
+        busy = true
+        progress = "Sending “\(ssid)” to phone over USB…"
+        defer { busy = false }
+        let o = await Wireless.joinMacWifiOverUSB(adb: Adb(), serial: serial, ssid: ssid, password: pw, dataDir: dataDir)
+        if o.ok { message = o.note } else { errorMessage = o.note }
     }
 
     // MARK: report

@@ -106,61 +106,90 @@ func draw(_ size: Int) -> CGImage {
     ctx.setFillColor(CGColor(red: 0.68, green: 0.74, blue: 0.80, alpha: 1))
     ctx.fill(neckRect)
 
-    // 3. Stethoscope draped around neck & shoulders
+    // 3. Stethoscope — unmistakable binaural arms, Y-junction, stem & diaphragm
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.010), blur: s * 0.022,
-                  color: CGColor(gray: 0, alpha: 0.26))
+    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.008), blur: s * 0.020,
+                  color: CGColor(gray: 0, alpha: 0.24))
     ctx.setLineCap(.round)
     ctx.setLineJoin(.round)
 
-    // Clean U-shaped tubing around the collar
-    let tubePath = CGMutablePath()
-    tubePath.move(to: CGPoint(x: s * 0.39, y: s * 0.35))
-    tubePath.addCurve(to: CGPoint(x: s * 0.36, y: s * 0.165),
-                      control1: CGPoint(x: s * 0.34, y: s * 0.30),
-                      control2: CGPoint(x: s * 0.33, y: s * 0.21))
-    tubePath.addCurve(to: CGPoint(x: s * 0.50, y: s * 0.135),
-                      control1: CGPoint(x: s * 0.39, y: s * 0.135),
-                      control2: CGPoint(x: s * 0.45, y: s * 0.135))
-    tubePath.addCurve(to: CGPoint(x: s * 0.64, y: s * 0.165),
-                      control1: CGPoint(x: s * 0.55, y: s * 0.135),
-                      control2: CGPoint(x: s * 0.61, y: s * 0.135))
-    tubePath.addCurve(to: CGPoint(x: s * 0.61, y: s * 0.35),
-                      control1: CGPoint(x: s * 0.67, y: s * 0.21),
-                      control2: CGPoint(x: s * 0.66, y: s * 0.30))
+    // Left & right silver binaural metal arms curving down from beside the jaw/collar
+    let leftArm = CGMutablePath()
+    leftArm.move(to: CGPoint(x: s * 0.325, y: s * 0.355))
+    leftArm.addCurve(to: CGPoint(x: s * 0.375, y: s * 0.255),
+                     control1: CGPoint(x: s * 0.315, y: s * 0.315),
+                     control2: CGPoint(x: s * 0.340, y: s * 0.275))
 
-    // Short stem from right side of loop to chest piece
-    let stemPath = CGMutablePath()
-    stemPath.move(to: CGPoint(x: s * 0.625, y: s * 0.16))
-    stemPath.addLine(to: CGPoint(x: s * 0.68, y: s * 0.175))
+    let rightArm = CGMutablePath()
+    rightArm.move(to: CGPoint(x: s * 0.675, y: s * 0.355))
+    rightArm.addCurve(to: CGPoint(x: s * 0.625, y: s * 0.255),
+                     control1: CGPoint(x: s * 0.685, y: s * 0.315),
+                     control2: CGPoint(x: s * 0.660, y: s * 0.275))
+
+    ctx.setStrokeColor(CGColor(red: 0.72, green: 0.78, blue: 0.84, alpha: 1))
+    ctx.setLineWidth(s * 0.024)
+    ctx.addPath(leftArm)
+    ctx.strokePath()
+    ctx.addPath(rightArm)
+    ctx.strokePath()
+
+    // Dark rubber ear tips at top of binaural arms
+    ctx.setFillColor(CGColor(red: 0.14, green: 0.19, blue: 0.26, alpha: 1))
+    ctx.addPath(circle(s * 0.325, s * 0.358, s * 0.019))
+    ctx.fillPath()
+    ctx.addPath(circle(s * 0.675, s * 0.358, s * 0.019))
+    ctx.fillPath()
+
+    // Y-tubing from binaural arms down to center-chest Y-junction, then single tube to chest piece
+    let yTube = CGMutablePath()
+    yTube.move(to: CGPoint(x: s * 0.375, y: s * 0.255))
+    yTube.addCurve(to: CGPoint(x: s * 0.50, y: s * 0.165),
+                   control1: CGPoint(x: s * 0.415, y: s * 0.220),
+                   control2: CGPoint(x: s * 0.465, y: s * 0.195))
+    yTube.move(to: CGPoint(x: s * 0.625, y: s * 0.255))
+    yTube.addCurve(to: CGPoint(x: s * 0.50, y: s * 0.165),
+                   control1: CGPoint(x: s * 0.585, y: s * 0.220),
+                   control2: CGPoint(x: s * 0.535, y: s * 0.195))
+
+    let singleTube = CGMutablePath()
+    singleTube.move(to: CGPoint(x: s * 0.50, y: s * 0.165))
+    singleTube.addCurve(to: CGPoint(x: s * 0.645, y: s * 0.145),
+                        control1: CGPoint(x: s * 0.50, y: s * 0.085),
+                        control2: CGPoint(x: s * 0.595, y: s * 0.085))
 
     ctx.setStrokeColor(CGColor(red: 0.14, green: 0.19, blue: 0.26, alpha: 1))
-    ctx.setLineWidth(s * 0.034)
-    ctx.addPath(tubePath)
+    ctx.setLineWidth(s * 0.032)
+    ctx.addPath(yTube)
     ctx.strokePath()
-    ctx.addPath(stemPath)
+    ctx.addPath(singleTube)
     ctx.strokePath()
     ctx.restoreGState()
 
-    // Subtle specular highlight along stethoscope tubing
+    // Small silver Y-splitter collar at center-chest
+    ctx.setFillColor(CGColor(red: 0.76, green: 0.81, blue: 0.87, alpha: 1))
+    ctx.addPath(rounded(CGRect(x: s * 0.478, y: s * 0.148, width: s * 0.044, height: s * 0.036), s * 0.012))
+    ctx.fillPath()
+
+    // Angled silver stem connecting single tube to diaphragm
     ctx.saveGState()
-    ctx.setStrokeColor(CGColor(red: 0.40, green: 0.52, blue: 0.64, alpha: 0.45))
-    ctx.setLineWidth(s * 0.009)
+    ctx.setStrokeColor(CGColor(red: 0.74, green: 0.80, blue: 0.86, alpha: 1))
+    ctx.setLineWidth(s * 0.026)
     ctx.setLineCap(.round)
-    ctx.addPath(tubePath)
+    ctx.move(to: CGPoint(x: s * 0.640, y: s * 0.145))
+    ctx.addLine(to: CGPoint(x: s * 0.695, y: s * 0.180))
     ctx.strokePath()
     ctx.restoreGState()
 
-    // Stethoscope metallic chest piece (diaphragm) on right-center of chest
-    let cx = s * 0.695, cy = s * 0.185, cr = s * 0.066
+    // Stethoscope metallic chest piece (diaphragm) — the ONLY circular metal disc on chest
+    let cx = s * 0.705, cy = s * 0.188, cr = s * 0.072
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.008), blur: s * 0.018,
                   color: CGColor(gray: 0, alpha: 0.30))
     ctx.addPath(circle(cx, cy, cr))
     ctx.clip()
     let metalGrad = linearGradient([
-        (0.95, 0.97, 0.99, 1.0),
-        (0.62, 0.68, 0.75, 1.0)
+        (0.96, 0.98, 1.0, 1.0),
+        (0.60, 0.67, 0.75, 1.0)
     ], locations: [0.0, 1.0])
     ctx.drawLinearGradient(metalGrad,
                            start: CGPoint(x: cx - cr, y: cy + cr),
@@ -168,13 +197,18 @@ func draw(_ size: Int) -> CGImage {
                            options: [])
     ctx.restoreGState()
 
-    // Inner teal-slate diaphragm face
-    ctx.setFillColor(CGColor(red: 0.08, green: 0.55, blue: 0.58, alpha: 1))
-    ctx.addPath(circle(cx, cy, cr * 0.62))
+    // Dark acoustic ring + inner teal diaphragm face
+    ctx.setStrokeColor(CGColor(red: 0.22, green: 0.28, blue: 0.35, alpha: 1))
+    ctx.setLineWidth(s * 0.008)
+    ctx.addPath(circle(cx, cy, cr * 0.74))
+    ctx.strokePath()
+
+    ctx.setFillColor(CGColor(red: 0.08, green: 0.56, blue: 0.58, alpha: 1))
+    ctx.addPath(circle(cx, cy, cr * 0.60))
     ctx.fillPath()
     // Specular dot on diaphragm
     ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.45))
-    ctx.addPath(circle(cx - cr * 0.20, cy + cr * 0.20, cr * 0.16))
+    ctx.addPath(circle(cx - cr * 0.18, cy + cr * 0.18, cr * 0.15))
     ctx.fillPath()
 
     // 4. Robot ear pods (left & right)
@@ -288,19 +322,16 @@ func draw(_ size: Int) -> CGImage {
     ctx.strokePath()
     ctx.restoreGState()
 
-    // 8. Small medical cross badge on left lapel of lab coat (clear of stethoscope)
-    let bx = s * 0.265, by = s * 0.185, br = s * 0.052
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.004), blur: s * 0.012,
-                  color: CGColor(gray: 0, alpha: 0.20))
-    ctx.setFillColor(CGColor(red: 0.92, green: 0.22, blue: 0.25, alpha: 1))
-    ctx.addPath(circle(bx, by, br))
+    // 8. Subtle rectangular lab-coat pocket with crisp red medical cross (no competing circle)
+    let pocket = CGRect(x: s * 0.235, y: s * 0.105, width: s * 0.115, height: s * 0.115)
+    ctx.setFillColor(CGColor(red: 0.90, green: 0.93, blue: 0.96, alpha: 1))
+    ctx.addPath(rounded(pocket, s * 0.018))
     ctx.fillPath()
-    ctx.restoreGState()
-    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-    let arm = br * 0.32, long = br * 0.62
-    ctx.fill(CGRect(x: bx - arm / 2, y: by - long, width: arm, height: long * 2))
-    ctx.fill(CGRect(x: bx - long, y: by - arm / 2, width: long * 2, height: arm))
+    let px = pocket.midX, py = pocket.midY
+    ctx.setFillColor(CGColor(red: 0.92, green: 0.22, blue: 0.25, alpha: 1))
+    let arm = s * 0.022, long = s * 0.036
+    ctx.fill(CGRect(x: px - arm / 2, y: py - long, width: arm, height: long * 2))
+    ctx.fill(CGRect(x: px - long, y: py - arm / 2, width: long * 2, height: arm))
 
     // Hairline inner bevel around squircle
     ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))

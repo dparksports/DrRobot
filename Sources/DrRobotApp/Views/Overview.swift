@@ -1,3 +1,5 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 import DrRobotCore
 
@@ -323,10 +325,23 @@ struct WifiCard: View {
                     Task { await model.searchWifi() }
                 }
                 .disabled(model.busy || !model.adbAvailable)
-                if let name = model.wifiMacName {
-                    Text("This Mac is on “\(name)”")
-                        .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
+
+                Button {
+                    Task { await model.shareMacWifi() }
+                } label: {
+                    Label("Join This Mac's Wi-Fi…", systemImage: "qrcode")
                 }
+                .disabled(model.busy)
+                .help("Show a QR code so your Android phone can join this Mac's Wi-Fi network (asks Keychain once)")
+            }
+
+            if let name = model.wifiMacName {
+                Text("This Mac is on “\(name)”")
+                    .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
+            }
+
+            if let qrPayload = model.wifiShareQRPayload, let ssid = model.wifiShareSSID {
+                sharedWifiQRView(ssid: ssid, payload: qrPayload)
             }
 
             if !model.adbAvailable {
@@ -341,6 +356,52 @@ struct WifiCard: View {
                 .font(.caption).foregroundStyle(Theme.paperSecondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    func sharedWifiQRView(ssid: String, payload: String) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            if let img = makeQRImage(payload) {
+                Image(nsImage: img)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 140, height: 140)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(.white))
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Join “\(ssid)”")
+                    .font(.headline)
+                Text("Open your Android phone's Camera (or Settings → Internet → Add network → QR icon) and point it at this code.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.paperSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    if model.ready {
+                        Button("Send via USB") {
+                            Task { await model.joinPhoneToMacWifiOverUSB() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.busy)
+                    }
+                    Button("Hide QR") { model.clearSharedWifi() }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.paperWell.opacity(0.65)))
+    }
+
+    private func makeQRImage(_ string: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let img = NSImage(size: rep.size)
+        img.addRepresentation(rep)
+        return img
     }
 
     @ViewBuilder var searchResult: some View {

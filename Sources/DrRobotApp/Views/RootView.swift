@@ -167,10 +167,11 @@ struct RootView: View {
             Button {
                 showWifiConnect = true
             } label: {
-                Label("Connect", systemImage: "wifi")
+                Label("Connect Wi-Fi", systemImage: "wifi")
             }
+            .labelStyle(.titleAndIcon)
             .disabled(model.busy)
-            .help("Pair or connect to a phone over Wi-Fi — only runs when you click")
+            .help("Join this Mac's Wi-Fi or pair/connect over Wi-Fi — only runs when you click")
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.dataDir)])
@@ -278,8 +279,11 @@ struct WifiConnectSheet: View {
 
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                Button("Done") {
+                    model.clearSharedWifi()
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)

@@ -245,4 +245,46 @@ public enum MacWifi {
         guard let net = try? await Shell.run(bin, ["-getairportnetwork", dev], timeout: 10), net.ok else { return nil }
         return parseAirportNetwork(net.out)
     }
+
+    /// Reads the saved Wi-Fi password for `ssid` from macOS Keychain.
+    /// Triggers the standard macOS Keychain prompt; never saved to disk.
+    public static func wifiPassword(ssid: String) async -> String? {
+        let bin = "/usr/bin/security"
+        guard FileManager.default.isExecutableFile(atPath: bin), !ssid.isEmpty else { return nil }
+        guard let r = try? await Shell.run(bin, ["find-generic-password", "-ga", ssid, "-w"], timeout: 30),
+              r.ok else { return nil }
+        let pw = r.out.trimmingCharacters(in: .newlines)
+        return pw.isEmpty ? nil : pw
+    }
+
+    /// Standard Android/ZXing `WIFI:` QR payload. Escapes `\`, `;`, `,`, `:`, `"`.
+    public static func qrPayload(ssid: String, password: String) -> String {
+        func esc(_ s: String) -> String {
+            var out = ""
+            for ch in s {
+                if ["\\", ";", ",", ":", "\""].contains(ch) { out.append("\\") }
+                out.append(ch)
+            }
+            return out
+        }
+        return "WIFI:T:WPA;S:\(esc(ssid));P:\(esc(password));;"
+    }
+}
+
+extension Wireless {
+    /// Sends the Mac's Wi-Fi credentials to a USB-connected Android 11+ phone
+    /// via `cmd wifi connect-network`. Password is never written to the audit log.
+    public static func joinMacWifiOverUSB(adb: Adb, serial: String, ssid: String, password: String, dataDir: String) async -> Outcome {
+        let audit = Audit(dataDir: dataDir)
+        guard let r = await adb.shell(serial, ["cmd", "wifi", "connect-network", ssid, "wpa2", password], timeout: 20) else {
+            return Outcome(ok: false, addr: nil, serial: serial, note: "Could not reach the phone over USB — scan the QR code above instead.")
+        }
+        let ok = r.ok && !r.out.localizedLowercase.contains("error") && !r.out.localizedLowercase.contains("fail")
+        let note = ok
+            ? "Asked the phone to join “\(ssid)” over USB."
+            : "The phone could not join automatically over USB — scan the QR code above with the phone's Camera instead."
+        audit.record(AuditEvent(serial: serial, fixID: "wifi-join", phase: "wireless",
+                                command: ["cmd", "wifi", "connect-network", ssid, "wpa2", "<redacted>"], exitCode: r.code, ok: ok, verified: nil, note: note))
+        return Outcome(ok: ok, addr: nil, serial: serial, note: note)
+    }
 }
