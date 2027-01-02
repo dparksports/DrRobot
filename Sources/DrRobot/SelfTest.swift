@@ -751,6 +751,14 @@ enum SelfTest {
         check(store.count(state: .open) == c.findings.count && r.diff?.new.count == c.findings.count,
               "ledger: the first checkup opens every finding", "\(store.count(state: .open)) vs \(c.findings.count)")
         let fAgain = makeSample()
+        // makeSample stamps the trojan relative to build time, and D26's
+        // evidence quotes the phone's own stamp text — so two builds made in
+        // different seconds produce different findings bytes. The round-trip
+        // check below compares findings exactly, so pin this fixture's stamps
+        // to what the first checkup actually collected. (The fake phone `f`
+        // itself no longer has the trojan — the mutation tests uninstalled it.)
+        fAgain.packages["com.evil.trojan"]?.firstInstall = c.package("com.evil.trojan")?.firstInstall
+        fAgain.packages["com.evil.trojan"]?.lastUpdate = c.package("com.evil.trojan")?.lastUpdate
         let adbAgain = Adb(transport: fAgain)
         let r2 = await Engine.checkup(adb: adbAgain, device: list[0], full: true, dataDir: dir)
         check(r2.diff?.new.isEmpty == true && r2.diff?.persisting.count == c.findings.count
