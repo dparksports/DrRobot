@@ -8,7 +8,7 @@ struct RootView: View {
 
     enum Section: String, CaseIterable, Identifiable {
         case triage = "Something's wrong"
-        case overview = "Overview", findings = "Findings", fix = "Fix issues"
+        case overview = "Overview", wifi = "Connect Wi-Fi", findings = "Findings", fix = "Fix issues"
         case debloat = "Debloat", malware = "Malware", issues = "Issues", report = "Report"
         case files = "Mac files"
         case screenshots = "Screenshots"
@@ -18,6 +18,7 @@ struct RootView: View {
             switch self {
             case .triage: return "exclamationmark.shield"
             case .overview: return "stethoscope"
+            case .wifi: return "wifi"
             case .findings: return "list.bullet.clipboard"
             case .fix: return "wrench.and.screwdriver"
             case .debloat: return "shippingbox"
@@ -29,7 +30,7 @@ struct RootView: View {
             }
         }
 
-        static var diagnose: [Section] { [.overview, .triage, .findings] }
+        static var diagnose: [Section] { [.overview, .wifi, .triage, .findings] }
         static var repair: [Section] { [.fix, .debloat, .malware, .issues] }
         static var tools: [Section] { [.files, .screenshots, .report] }
     }
@@ -100,6 +101,7 @@ struct RootView: View {
         switch model.section ?? .overview {
         case .triage: TriageView()
         case .overview: OverviewView()
+        case .wifi: Page("Connect Wi-Fi") { WifiCard() }
         case .findings: FindingsView()
         case .fix: FixView()
         case .debloat: DebloatView()

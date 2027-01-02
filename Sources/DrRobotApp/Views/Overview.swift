@@ -317,6 +317,9 @@ struct WifiCard: View {
     @PlainState private var manualAddr = ""
     /// Which pairing offer is chosen, when the network shows several.
     @PlainState private var pickedAddr: String = ""
+    @PlainState private var fallbackSSID: String = ""
+    @PlainState private var fallbackPassword: String = ""
+    @PlainState private var showPlainPassword = false
 
     var body: some View {
         Card(title: "Connect over Wi-Fi — no cable", bookmarkAccent: Theme.tealHealthy) {
@@ -340,6 +343,21 @@ struct WifiCard: View {
                     .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
             }
 
+            if !model.wifiSavedNetworks.isEmpty {
+                networkSelectorView
+            }
+
+            if let err = model.wifiShareError {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Theme.amberWarning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if model.wifiShowManualFallback {
+                manualWifiShareForm
+            }
+
             if let qrPayload = model.wifiShareQRPayload, let ssid = model.wifiShareSSID {
                 sharedWifiQRView(ssid: ssid, payload: qrPayload)
             }
@@ -358,33 +376,117 @@ struct WifiCard: View {
         }
     }
 
+    var networkSelectorView: some View {
+        HStack(spacing: 10) {
+            Picker("Wi-Fi network", selection: $model.wifiSelectedSSID) {
+                ForEach(model.wifiSavedNetworks, id: \.self) { ssid in
+                    Text(ssid == model.wifiMacName ? "\(ssid) (current)" : ssid).tag(ssid)
+                }
+                Text("Other network…").tag("__other__")
+            }
+            .frame(maxWidth: 280)
+
+            Button("Share Selected Network") {
+                if model.wifiSelectedSSID == "__other__" {
+                    model.wifiShowManualFallback = true
+                    model.wifiShareError = nil
+                } else {
+                    Task { await model.loadPasswordAndShare(ssid: model.wifiSelectedSSID) }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.busy || model.wifiSelectedSSID.isEmpty)
+        }
+    }
+
+    var manualWifiShareForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                TextField("Wi-Fi name (SSID)", text: Binding(
+                    get: { fallbackSSID.isEmpty ? (model.wifiShareSSID ?? "") : fallbackSSID },
+                    set: { fallbackSSID = $0 }
+                ))
+                .frame(maxWidth: 200)
+
+                SecureField("Wi-Fi password", text: $fallbackPassword)
+                    .frame(maxWidth: 200)
+
+                Button("Generate QR & Copy") {
+                    let ssid = fallbackSSID.isEmpty ? (model.wifiShareSSID ?? "") : fallbackSSID
+                    model.applySharedWifi(ssid: ssid, password: fallbackPassword)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled((fallbackSSID.isEmpty && (model.wifiShareSSID ?? "").isEmpty) || fallbackPassword.isEmpty)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.paperWell.opacity(0.65)))
+    }
+
     func sharedWifiQRView(ssid: String, payload: String) -> some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .top, spacing: 16) {
             if let img = makeQRImage(payload) {
                 Image(nsImage: img)
                     .interpolation(.none)
                     .resizable()
-                    .frame(width: 140, height: 140)
-                    .padding(8)
+                    .frame(width: 164, height: 164)
+                    .padding(10)
                     .background(RoundedRectangle(cornerRadius: 10).fill(.white))
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Join “\(ssid)”")
                     .font(.headline)
-                Text("Open your Android phone's Camera (or Settings → Internet → Add network → QR icon) and point it at this code.")
+                Text("Scan this QR code with Camera or Settings → Wi-Fi → Add network (QR icon). On low-end phones without QR scanning, use Send via USB or type the details below:")
                     .font(.callout)
                     .foregroundStyle(Theme.paperSecondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text("Network: \(ssid)")
+                            .font(.callout.weight(.semibold))
+                            .textSelection(.enabled)
+                        Button("Copy Name") { model.copyWifiNameToPasteboard() }
+                            .controlSize(.small)
+                    }
+                    if let pw = model.wifiSharePasswordText {
+                        HStack(spacing: 8) {
+                            Text("Password: \(showPlainPassword ? pw : String(repeating: "•", count: min(14, max(8, pw.count))))")
+                                .font(.callout.monospaced())
+                                .textSelection(.enabled)
+                            Button(showPlainPassword ? "Hide" : "Show") { showPlainPassword.toggle() }
+                                .controlSize(.small)
+                        }
+                    }
+                }
+
+                if model.wifiPasswordCopied {
+                    Label("Password copied to clipboard — ready to paste.", systemImage: "doc.on.clipboard.fill")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(Theme.tealHealthy)
+                }
+
+                HStack(spacing: 8) {
                     if model.ready {
                         Button("Send via USB") {
                             Task { await model.joinPhoneToMacWifiOverUSB() }
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(model.busy)
-                    }
-                    Button("Hide QR") { model.clearSharedWifi() }
+
+                        Button("Open Wi-Fi Settings") {
+                            Task { await model.openPhoneWifiSettings() }
+                        }
                         .buttonStyle(.bordered)
+                        .disabled(model.busy)
+                    }
+                    Button("Copy Password") { model.copyWifiPasswordToPasteboard() }
+                        .buttonStyle(.bordered)
+                    Button("Hide") {
+                        showPlainPassword = false
+                        model.clearSharedWifi()
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
         }
@@ -395,7 +497,7 @@ struct WifiCard: View {
     private func makeQRImage(_ string: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(string.utf8)
-        filter.correctionLevel = "M"
+        filter.correctionLevel = "H"
         guard let output = filter.outputImage else { return nil }
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
         let rep = NSCIImageRep(ciImage: scaled)

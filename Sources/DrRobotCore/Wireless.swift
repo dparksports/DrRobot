@@ -223,13 +223,14 @@ public enum MacWifi {
     }
 
     /// Pure parser for `networksetup -getairportnetwork <dev>`:
-    /// `Current Wi-Fi Network: HomeNet`. Nil when not on Wi-Fi.
+    /// `Current Wi-Fi Network: HomeNet`. Nil when not on Wi-Fi or `<redacted>`.
     public static func parseAirportNetwork(_ text: String) -> String? {
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("Current Wi-Fi Network:") {
                 let name = line.dropFirst("Current Wi-Fi Network:".count).trimmingCharacters(in: .whitespaces)
-                return name.isEmpty ? nil : name
+                if name.isEmpty || name == "<redacted>" { return nil }
+                return name
             }
         }
         return nil
@@ -244,6 +245,28 @@ public enum MacWifi {
         let dev = wifiDevice(in: ports.out) ?? "en0"
         guard let net = try? await Shell.run(bin, ["-getairportnetwork", dev], timeout: 10), net.ok else { return nil }
         return parseAirportNetwork(net.out)
+    }
+
+    /// Pure parser for `networksetup -listpreferredwirelessnetworks <dev>`.
+    public static func parsePreferredNetworks(_ text: String) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("Preferred networks on ") || line == "<redacted>" { continue }
+            if seen.insert(line).inserted { out.append(line) }
+        }
+        return out
+    }
+
+    /// Saved Wi-Fi network names on this Mac, in preference order.
+    public static func preferredNetworks() async -> [String] {
+        let bin = "/usr/sbin/networksetup"
+        guard FileManager.default.isExecutableFile(atPath: bin) else { return [] }
+        guard let ports = try? await Shell.run(bin, ["-listallhardwareports"], timeout: 10), ports.ok else { return [] }
+        let dev = wifiDevice(in: ports.out) ?? "en0"
+        guard let r = try? await Shell.run(bin, ["-listpreferredwirelessnetworks", dev], timeout: 10), r.ok else { return [] }
+        return parsePreferredNetworks(r.out)
     }
 
     /// Reads the saved Wi-Fi password for `ssid` from macOS Keychain.
@@ -286,5 +309,14 @@ extension Wireless {
         audit.record(AuditEvent(serial: serial, fixID: "wifi-join", phase: "wireless",
                                 command: ["cmd", "wifi", "connect-network", ssid, "wpa2", "<redacted>"], exitCode: r.code, ok: ok, verified: nil, note: note))
         return Outcome(ok: ok, addr: nil, serial: serial, note: note)
+    }
+
+    /// Opens Android's Wi-Fi Settings screen over USB so users on low-end phones
+    /// without QR camera scanning can tap the network and paste/type the password.
+    public static func openWifiSettingsOnPhone(adb: Adb, serial: String) async -> Bool {
+        guard let r = await adb.shell(serial, ["am", "start", "-a", "android.settings.WIFI_SETTINGS"], timeout: 10) else {
+            return false
+        }
+        return r.ok
     }
 }

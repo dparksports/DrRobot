@@ -95,8 +95,14 @@ final class AppModel: ObservableObject {
     /// The Wi-Fi this Mac is on, when macOS is willing to say.
     @Published var wifiMacName: String?
     /// In-memory-only Wi-Fi QR payload & password for helping the phone join this Mac's Wi-Fi.
+    @Published var wifiSavedNetworks: [String] = []
+    @Published var wifiSelectedSSID: String = ""
     @Published var wifiShareSSID: String?
     @Published var wifiShareQRPayload: String?
+    @Published var wifiShareError: String?
+    @Published var wifiShowManualFallback = false
+    @Published var wifiPasswordCopied = false
+    @Published var wifiSharePasswordText: String?
     private var wifiSharePassword: String?
 
     let dataDir: String
@@ -518,33 +524,104 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// User-initiated: reads this Mac's Wi-Fi SSID + Keychain password into memory
-    /// to render a standard Android Wi-Fi QR code (never saved to disk or logged).
+    /// User-initiated: loads saved Wi-Fi networks on this Mac so the user can
+    /// confirm which network to share, then loads its Keychain password if available.
     func shareMacWifi() async {
         guard !busy else { return }
+        wifiShareError = nil
+        wifiPasswordCopied = false
         busy = true
-        progress = "Reading this Mac's Wi-Fi name…"
+        progress = "Reading saved Wi-Fi networks on this Mac…"
         defer { busy = false }
 
-        guard let ssid = await MacWifi.currentNetworkName() else {
-            errorMessage = "This Mac does not appear to be on a Wi-Fi network (or macOS would not share the network name)."
+        let current = await MacWifi.currentNetworkName()
+        let preferred = await MacWifi.preferredNetworks()
+        var merged: [String] = []
+        if let current { merged.append(current) }
+        for n in preferred where !merged.contains(n) { merged.append(n) }
+        wifiSavedNetworks = merged
+
+        if let current {
+            wifiMacName = current
+            wifiSelectedSSID = current
+            await loadPasswordAndShare(ssid: current)
+        } else if let first = merged.first {
+            wifiSelectedSSID = first
+            wifiShowManualFallback = false
+            wifiShareError = "Confirm which Wi-Fi network to send to your phone, then click Share Selected Network."
+        } else {
+            wifiShowManualFallback = true
+            wifiShareError = "Could not find saved Wi-Fi networks on this Mac. Enter your Wi-Fi name and password below:"
+        }
+    }
+
+    func loadPasswordAndShare(ssid: String) async {
+        let clean = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            wifiShowManualFallback = true
             return
         }
-        wifiMacName = ssid
-        progress = "Waiting for Keychain permission for “\(ssid)”…"
-        guard let pw = await MacWifi.wifiPassword(ssid: ssid) else {
-            errorMessage = "Could not read the password for “\(ssid)” from macOS Keychain."
+        wifiShareError = nil
+        wifiPasswordCopied = false
+        busy = true
+        progress = "Waiting for Keychain permission for “\(clean)”…"
+        defer { busy = false }
+
+        guard let pw = await MacWifi.wifiPassword(ssid: clean) else {
+            wifiShareSSID = clean
+            wifiShowManualFallback = true
+            wifiShareError = "Could not read the password for “\(clean)” from Keychain. Enter it below to generate the QR code and copy it:"
             return
         }
-        wifiShareSSID = ssid
-        wifiSharePassword = pw
-        wifiShareQRPayload = MacWifi.qrPayload(ssid: ssid, password: pw)
+        applySharedWifi(ssid: clean, password: pw)
+    }
+
+    func applySharedWifi(ssid: String, password: String) {
+        let cleanSSID = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanSSID.isEmpty, !password.isEmpty else { return }
+        wifiShareError = nil
+        wifiShowManualFallback = false
+        wifiShareSSID = cleanSSID
+        wifiSharePassword = password
+        wifiSharePasswordText = password
+        wifiShareQRPayload = MacWifi.qrPayload(ssid: cleanSSID, password: password)
+        copyWifiPasswordToPasteboard()
+    }
+
+    func copyWifiNameToPasteboard() {
+        guard let ssid = wifiShareSSID, !ssid.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(ssid, forType: .string)
+        message = "Copied Wi-Fi name “\(ssid)”"
+    }
+
+    func copyWifiPasswordToPasteboard() {
+        guard let pw = wifiSharePassword, !pw.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pw, forType: .string)
+        wifiPasswordCopied = true
+    }
+
+    func openPhoneWifiSettings() async {
+        guard !busy, let serial = selectedSerial, ready else { return }
+        let ok = await Wireless.openWifiSettingsOnPhone(adb: Adb(), serial: serial)
+        if ok {
+            message = "Opened Wi-Fi Settings on the phone."
+        } else {
+            errorMessage = "Could not open Wi-Fi Settings on the phone."
+        }
     }
 
     func clearSharedWifi() {
+        wifiSavedNetworks = []
+        wifiSelectedSSID = ""
         wifiShareSSID = nil
         wifiSharePassword = nil
+        wifiSharePasswordText = nil
         wifiShareQRPayload = nil
+        wifiShareError = nil
+        wifiShowManualFallback = false
+        wifiPasswordCopied = false
     }
 
     /// Sends the in-memory Mac Wi-Fi credentials to a USB-ready phone.
