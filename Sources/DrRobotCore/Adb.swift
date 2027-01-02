@@ -90,7 +90,7 @@ public struct Adb: Sendable {
             let r = try await transport.run(["devices", "-l"], timeout: 30)
             guard r.ok else { return ([], "adb error: \(trim(r.err).prefix(200))") }
             let (devs, _) = Adb.parseDevices(r.out + "\n" + r.err)
-            let note = devs.isEmpty ? "no phone connected — plug it in by USB and accept the USB-debugging prompt on the phone" : nil
+            let note = devs.isEmpty ? "no phone connected — plug it in by USB, or pair it over Wi-Fi: DrRobot wifi --pair" : nil
             return (devs, note)
         } catch {
             return ([], error is AdbError ? Adb.installHint : "adb error: \(error.localizedDescription)")

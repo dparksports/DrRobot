@@ -8,13 +8,13 @@ struct Cli {
     static let optionsWithValue: Set<String> = [
         "--serial", "--data-dir", "--mode", "--action", "--only", "--skip", "--yes",
         "--interval", "--package", "--out", "--fixtures", "--folder", "--quarantine", "--restore",
-        "--symptom",
+        "--symptom", "--code", "--addr", "--connect",
     ]
     static let knownFlags: Set<String> = [
         "--full", "--quick", "--apply", "--consent", "--redact", "--all", "--open",
         "--cautious", "--modify", "--revoke", "--files", "--revoke-files",
         "--screenshots", "--revoke-screenshots",
-        "--no-defaults", "--no-mount", "--no-startup", "--with-shot",
+        "--no-defaults", "--no-mount", "--no-startup", "--with-shot", "--pair",
     ]
 
     static let usage = """
@@ -41,6 +41,10 @@ struct Cli {
       files --quarantine ID   Move a flagged file out of the way; --restore ID puts it back (nothing is deleted)
       quarantine              What is in quarantine, and how to put it back
       screenshot [--out DIR]  The phone's screen, saved as a picture in a folder on this Mac (one at a time, never in the background)
+      wifi                    This Mac's Wi-Fi, and what phones the network is advertising
+      wifi --pair CODE        Pair with the code the phone's pairing screen shows, then connect — no cable from here on.
+                              --addr IP:PORT names the phone when the network shows several
+      wifi --connect IP:PORT  Reconnect a phone paired earlier (adb lists its paired phones like this)
       consent --modify        Allow Dr Robot to change phones (remembered); --revoke to withdraw
       consent --files         Allow Dr Robot to check files on this Mac (remembered); --revoke-files to withdraw
       consent --screenshots   Allow Dr Robot to take screenshots of the phone (remembered); --revoke-screenshots to withdraw
@@ -113,6 +117,7 @@ struct Cli {
         case "files": return await files(a)
         case "quarantine": return quarantineList(a)
         case "screenshot": return await screenshot(a)
+        case "wifi": return await wifi(a)
         case "demo": return await demo(a)
         case "selftest": return await SelfTest.run(fixturesDir: a.value("--fixtures"))
         default:
@@ -567,6 +572,20 @@ struct Cli {
         out("  so a screen is never captured without someone asking for that shot.")
         out("")
 
+        banner("Wireless — pairing with the simulated phone (no cable from here on)")
+        Consent.grantAnalysis(dataDir: dir)
+        fake.mdnsOutput = "\tadb-2027-drrobot-a1b2c3d4._adb-tls-pairing._tcp.\t192.168.1.42:37123\n\tadb-2027-drrobot-e5f6a7b8._adb-tls-connect._tcp.\t192.168.1.42:41559\n"
+        fake.expectedPairingCode = "483209"
+        let w = await Wireless.pair(adb: adb, code: "483209", addr: nil, dataDir: dir)
+        out("\(w.ok ? "✓" : "✗") \(w.note)")
+        if let serial = w.serial {
+            out("  The phone is now listed as \(serial) — every command works over the network,")
+            out("  and both commands are in the audit log.")
+        }
+        out("  The honest note, as always: wireless debugging left on is what finding")
+        out("  D10 watches for — Settings → Developer options → Wireless debugging → off.")
+        out("")
+
         banner("Something's wrong — triage on the simulated phone")
         let v = Triage.verdict(r.checkup, symptom: .displayBroken)
         out("  Asked about: \(v.symptom.displayName)")
@@ -877,6 +896,92 @@ struct Cli {
             Triage.recordDifferential(serial: device.serial, dataDir: dir, sessionID: sessionID, answer: picked)
             out("")
             out(picked.interpretation)
+        }
+        return 0
+    }
+
+    // MARK: wifi
+
+    /// The Wi-Fi connection: what the network offers, pairing with the code the
+    /// phone's own screen shows, and reconnecting a phone paired earlier. Status
+    /// reads nothing about any phone; pairing and connecting lead to reading, so
+    /// they sit behind the same analysis permission as everything else.
+    func wifi(_ a: Args) async -> Int32 {
+        let dir = dataDir(a)
+        let wantsPair = a.has("--pair")
+        let connectAddr = a.value("--connect")
+        if wantsPair || connectAddr != nil {
+            if Consent.level(dataDir: dir) == .none {
+                guard a.has("--consent") else {
+                    out(Consent.analysisText)
+                    out("\nRe-run with --consent to acknowledge this once.")
+                    return 4
+                }
+                Consent.grantAnalysis(dataDir: dir)
+            }
+            // Argument shapes are checked here so a typo never reaches the phone.
+            if wantsPair {
+                let code = a.value("--code") ?? ""
+                guard code.count == 6, code.allSatisfy({ $0.isNumber }) else {
+                    err("The pairing code is the six digits the phone shows under Wireless debugging → Pair device.")
+                    return 2
+                }
+            }
+            if let bad = [connectAddr, a.value("--addr")].compactMap({ $0 }).first(where: { Wireless.validAddr($0) == nil }) {
+                err("That address does not look like host:port — the phone's pairing screen shows it as, for example, 192.168.1.42:37123 (got: \(bad.prefix(80))).")
+                return 2
+            }
+        }
+        let adb = Adb()
+        guard adb.isAvailable else { err(Adb.installHint); return 1 }
+
+        if wantsPair {
+            let o = await Wireless.pair(adb: adb, code: a.value("--code") ?? "",
+                                        addr: a.value("--addr"), dataDir: dir)
+            guard o.ok else { err(o.note); return 3 }
+            out("✓ \(o.note)")
+            if let serial = o.serial { out("  The phone is now listed as \(serial) — every command works on it, cable or no cable.") }
+            out("")
+            out("One honest note: wireless debugging left on is what finding D10 watches for.")
+            out("When you are done: Settings → Developer options → Wireless debugging → off.")
+            return 0
+        }
+        if let addr = connectAddr {
+            let o = await Wireless.connect(adb: adb, addr: addr, dataDir: dir)
+            guard o.ok else { err(o.note); return 3 }
+            out("✓ \(o.note)")
+            return 0
+        }
+
+        // Status: the Mac's side, the phones already reached, and what the
+        // network is advertising right now.
+        let (devices, _) = await adb.listDevices()
+        let wireless = devices.filter { $0.serial.contains(":") }
+        out("This Mac's Wi-Fi: \(await MacWifi.currentNetworkName() ?? "unknown (Ethernet, or macOS would not say)")")
+        if wireless.isEmpty {
+            out("No phone connected over Wi-Fi yet.")
+        } else {
+            out("Connected over Wi-Fi:")
+            for d in wireless { out("  \(d.serial)\t\(d.state.rawValue)\t\(d.displayName)") }
+        }
+        let d = await Wireless.discover(adb: adb)
+        guard d.mdnsWorking else {
+            out("Network discovery: \(d.note ?? "unavailable")")
+            return 0
+        }
+        if d.pairing.isEmpty && d.connectable.isEmpty {
+            out("The network shows no phones right now. On the phone: Settings → Developer options → Wireless debugging → Pair device with pairing code — and check it is on the same Wi-Fi as this Mac (guest networks and hotspots usually block this).")
+        } else {
+            if !d.pairing.isEmpty {
+                out("Waiting to be paired (open a pairing screen on the phone to see this):")
+                for s in d.pairing { out("  \(s.addr)  \(s.name)") }
+                out("  → pair with the code the phone shows: DrRobot wifi --pair CODE")
+            }
+            if !d.connectable.isEmpty {
+                out("Already paired, ready to connect:")
+                for s in d.connectable { out("  \(s.addr)  \(s.name)") }
+                out("  → DrRobot wifi --connect \(d.connectable[0].addr)")
+            }
         }
         return 0
     }

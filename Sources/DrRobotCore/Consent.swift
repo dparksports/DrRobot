@@ -25,8 +25,9 @@ public enum Consent {
     public static let analysisText = """
     Dr Robot reads information from your phone over a USB connection: its model and Android \
     version, the list of installed apps, battery and memory figures, and system diagnostic \
-    reports. Nothing is uploaded — everything stays on this Mac. Reading changes nothing on \
-    the phone.
+    reports. The phone may also be connected over your Wi-Fi instead of a cable — wireless \
+    debugging, paired once with the code the phone itself shows. Nothing is uploaded — \
+    everything stays on this Mac. Reading changes nothing on the phone.
     """
 
     public static let modifyText = """

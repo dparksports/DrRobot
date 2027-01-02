@@ -5,5 +5,5 @@ import Foundation
 /// `Scripts/make_app.sh` injects it into Info.plist; `Scripts/ci.sh` derives
 /// artifact names from it. Bump here on release day, nowhere else.
 public enum AppVersion {
-    public static let current = "2027.01.01.4"
+    public static let current = "2027.01.01.5"
 }

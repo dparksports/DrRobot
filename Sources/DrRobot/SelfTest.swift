@@ -703,6 +703,24 @@ enum SelfTest {
         check(vDirty.indicatorsFound && vDirty.nextSteps.contains { $0.contains("Fix issues") },
               "a compromised phone is pointed at the fixes Dr Robot has")
 
+        // The attack-vector symptoms: urgent ones get containment first, and a
+        // phone-installed-over-USB app is itself a compromise indicator.
+        check(Triage.Symptom.suspiciousUSB.isUrgentAttackVector && Triage.Symptom.interceptedComms.isUrgentAttackVector
+              && Triage.Symptom.actingOnOwn.isUrgentAttackVector && !Triage.Symptom.displayBroken.isUrgentAttackVector,
+              "the new attack-vector symptoms are flagged urgent; the display one is not")
+        check(Triage.emergencyFirstAid(for: .suspiciousUSB).contains { $0.contains("Unplug") }
+              && Triage.emergencyFirstAid(for: .interceptedComms).count == 3
+              && Triage.manualSafetySteps(for: .actingOnOwn).count == 3
+              && !Triage.manualSafetySteps(for: .other).isEmpty,
+              "containment and manual-safety steps exist for every symptom shape")
+        var usbPlanted = clean
+        usbPlanted.packages = [AndroidPackage(packageID: "com.evil.adbdrop", installer: "com.android.shell", system: false)]
+        let vUSB = Triage.verdict(usbPlanted, symptom: .suspiciousUSB)
+        check(vUSB.indicatorsFound && vUSB.evidence.contains { $0.contains("com.evil.adbdrop") },
+              "an app installed over ADB is a compromise sign when the symptom is a suspicious USB")
+        let vUSBclean = Triage.verdict(clean, symptom: .suspiciousUSB)
+        check(!vUSBclean.indicatorsFound, "the same symptom without ADB-installed apps stays clean")
+
         // The differential: the shot is linked to its session, the answer lands
         // in the audit log, and a manifest line from before the linkage still
         // decodes unlinked.
@@ -779,6 +797,10 @@ enum SelfTest {
         // MARK: E2. Screenshots — against the fake phone
 
         await screenshotChecks(temp: temp, check: check, section: section)
+
+        // MARK: E3. Wireless pairing — against the fake phone
+
+        await wirelessChecks(temp: temp, check: check, section: section)
 
         // MARK: F. Real captures (optional, read in place)
 

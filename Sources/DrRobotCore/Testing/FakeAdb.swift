@@ -53,6 +53,17 @@ public final class FakeAdb: AdbTransport, @unchecked Sendable {
     /// When set, `exec-out screencap -p` serves this instead — an adb error,
     /// or empty, to exercise every failure shape.
     public var screencapFailure: ShellDataResult?
+    // The wireless-debugging surface: `adb mdns services`, `adb pair`, `adb
+    // connect` are host-level commands (no `-s` prefix). All quiet by default,
+    // so every existing fixture behaves exactly as before.
+    /// Raw `adb mdns services` output served when set; nil → no services advertised.
+    public var mdnsOutput: String?
+    /// When set, `mdns services` fails like it does on networks that block mDNS.
+    public var mdnsUnavailable = false
+    /// The six-digit code the fake phone will accept, or nil → pairing always fails.
+    public var expectedPairingCode: String?
+    /// Set by a successful `connect`, then listed as a second device row.
+    public var wirelessAddr: String?
 
     public init() {}
 
@@ -76,8 +87,23 @@ public final class FakeAdb: AdbTransport, @unchecked Sendable {
 
     public func run(_ args: [String], timeout: TimeInterval) async throws -> ShellResult {
         if args == ["devices", "-l"] {
-            let row = connected ? "\(serial)\tdevice usb:1 product:drrobot model:DrRobot_Test_Phone device:drrobot transport_id:1\n" : ""
-            return ShellResult(out: "List of devices attached\n" + row, err: "", code: 0)
+            let usb = connected ? "\(serial)\tdevice usb:1 product:drrobot model:DrRobot_Test_Phone device:drrobot transport_id:1\n" : ""
+            let wifi = connected ? wirelessAddr.map { "\($0)\tdevice product:drrobot model:DrRobot_Test_Phone device:drrobot transport_id:2\n" } ?? "" : ""
+            return ShellResult(out: "List of devices attached\n" + usb + wifi, err: "", code: 0)
+        }
+        if args == ["mdns", "services"] {
+            if mdnsUnavailable { return fail("ERROR: mdns daemon unavailable") }
+            return ok(mdnsOutput ?? "")
+        }
+        if let t = match(args, ["pair"], tail: 2) {
+            calls.append(args)
+            if expectedPairingCode == t[1] { return ok("Successfully paired to \(t[0])") }
+            return fail("Failed pairing: paired device rejected the pairing code")
+        }
+        if let t = match(args, ["connect"], tail: 1) {
+            calls.append(args)
+            wirelessAddr = t[0]
+            return ok("connected to \(t[0])")
         }
         guard args.first == "-s", args.count >= 3 else {
             return ShellResult(out: "", err: "fake adb: unexpected arguments \(args)", code: 2)

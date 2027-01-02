@@ -7,8 +7,13 @@ struct OverviewView: View {
 
     var body: some View {
         Page("Overview") {
+            if model.busy {
+                ScanningDoctorCard(progress: model.progress)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
             if !model.adbAvailable || model.currentDevice == nil || !model.ready {
                 SetupView()
+                WifiCard()
                 macFilesPointer
             }
             if let c = model.checkup {
@@ -296,6 +301,124 @@ struct SetupView: View {
                      title: "USB debugging switched on and allowed",
                      detail: "Settings → Developer options → switch on USB debugging. Unlock the phone and tap “Allow” on the USB-debugging prompt.",
                      action: ("Check again", { Task { await model.checkup(full: false) } }))
+        }
+    }
+}
+
+/// The no-cable option: pair the phone over the same Wi-Fi this Mac is on.
+/// The code always comes off the phone's own screen — nobody pairs from a
+/// distance — and the honest note about switching wireless debugging off is
+/// part of the card: it is exactly the state finding D10 watches for.
+struct WifiCard: View {
+    @EnvironmentObject var model: AppModel
+    @PlainState private var code = ""
+    @PlainState private var manualAddr = ""
+    /// Which pairing offer is chosen, when the network shows several.
+    @PlainState private var pickedAddr: String = ""
+
+    var body: some View {
+        Card(title: "Connect over Wi-Fi — no cable", bookmarkAccent: Theme.tealHealthy) {
+            HStack(spacing: 12) {
+                Button("Find phones on this network…") {
+                    Task { await model.searchWifi() }
+                }
+                .disabled(model.busy || !model.adbAvailable)
+                if let name = model.wifiMacName {
+                    Text("This Mac is on “\(name)”")
+                        .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
+                }
+            }
+
+            if !model.adbAvailable {
+                Text("Install Google's platform-tools above first — Wi-Fi pairing goes through it too.")
+                    .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.wifiSearched {
+                searchResult
+            }
+
+            Text("Pairing authorizes this Mac the same way tapping “Allow” on the USB prompt does — the code always comes off the phone's own screen, so nobody pairs from a distance. One honest note: wireless debugging left on is what finding D10 watches for. When you are done: Settings → Developer options → Wireless debugging → off.")
+                .font(.caption).foregroundStyle(Theme.paperSecondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder var searchResult: some View {
+        if !model.wifiMDNSWorking {
+            manualPairing
+            Text("This network hides new devices — some Wi-Fis, VPNs and guest networks block discovery. Pair by hand: the phone's pairing screen shows an address like 192.168.1.42:37123 — type it and the code below.")
+                .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if model.wifiPairing.isEmpty && model.wifiConnectable.isEmpty {
+            Text("No phone is showing itself on this network. On the phone: Settings → Developer options → Wireless debugging → Pair device with pairing code — and check it is on the same Wi-Fi as this Mac (guest networks and hotspots usually block this). Or type the address by hand:")
+                .font(.callout).foregroundStyle(Theme.paperSecondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
+            manualPairing
+        } else {
+            discoveredPairing
+            if !model.wifiConnectable.isEmpty {
+                ForEach(model.wifiConnectable) { s in
+                    HStack(spacing: 12) {
+                        Image(systemName: "wifi").foregroundStyle(Theme.tealHealthy)
+                        Text("\(s.addr) — paired earlier, ready to connect").font(.callout)
+                        Spacer()
+                        Button("Connect") {
+                            Task { await model.connectWifi(addr: s.addr) }
+                        }
+                        .disabled(model.busy)
+                    }
+                }
+            }
+        }
+    }
+
+    /// One or several pairing offers: the six-digit code field, with a picker
+    /// when the network cannot decide for us.
+    var discoveredPairing: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Waiting to be paired. Open Wireless debugging → Pair device with pairing code on the phone, and type its six digits:")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                TextField("123456", text: $code)
+                    .frame(width: 90)
+                    .monospacedDigit()
+                if model.wifiPairing.count > 1 {
+                    Picker("Phone", selection: $pickedAddr) {
+                        Text("Choose a phone…").tag("")
+                        ForEach(model.wifiPairing) { s in
+                            Text(s.addr).tag(s.addr)
+                        }
+                    }
+                    .frame(maxWidth: 260)
+                }
+                Button("Pair & connect") {
+                    let addr = model.wifiPairing.count == 1 ? model.wifiPairing[0].addr : (pickedAddr.isEmpty ? nil : pickedAddr)
+                    Task { await model.pairWifi(code: code, addr: addr) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.busy || code.trimmingCharacters(in: .whitespaces).count < 6
+                          || (model.wifiPairing.count > 1 && pickedAddr.isEmpty))
+            }
+        }
+    }
+
+    /// Discovery is off the table — the address and code both come from the
+    /// phone's pairing screen, typed here.
+    var manualPairing: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                TextField("192.168.1.42:37123", text: $manualAddr)
+                    .frame(maxWidth: 220)
+                TextField("123456", text: $code)
+                    .frame(width: 90)
+                    .monospacedDigit()
+                Button("Pair & connect") {
+                    Task { await model.pairWifi(code: code, addr: manualAddr) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.busy || manualAddr.isEmpty || code.trimmingCharacters(in: .whitespaces).count < 6)
+            }
         }
     }
 }

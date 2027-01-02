@@ -14,9 +14,10 @@ import Foundation
 public enum Triage {
 
     /// What brought the user here, in their words. The CLI spells these as
-    /// `--symptom display|popups|battery|unknown|watched|other`.
+    /// `--symptom display|popups|battery|unknown|watched|usb|acting|comms|other`.
     public enum Symptom: String, CaseIterable, Codable, Sendable, Identifiable {
-        case displayBroken, popups, batteryDrain, unknownApp, feelingWatched, other
+        case displayBroken, popups, batteryDrain, unknownApp, feelingWatched
+        case suspiciousUSB, actingOnOwn, interceptedComms, other
 
         public var id: String { rawValue }
 
@@ -27,6 +28,9 @@ public enum Triage {
             case .batteryDrain: return "The battery is draining fast"
             case .unknownApp: return "There is an app I did not install"
             case .feelingWatched: return "Someone may be watching this phone"
+            case .suspiciousUSB: return "I plugged into a suspicious USB cable or charger"
+            case .actingOnOwn: return "The phone is acting on its own or heating up suddenly"
+            case .interceptedComms: return "Calls, texts, or 2FA codes seem intercepted"
             case .other: return "Something else is wrong"
             }
         }
@@ -39,7 +43,21 @@ public enum Triage {
             case .batteryDrain: return "battery"
             case .unknownApp: return "unknown"
             case .feelingWatched: return "watched"
+            case .suspiciousUSB: return "usb"
+            case .actingOnOwn: return "acting"
+            case .interceptedComms: return "comms"
             case .other: return "other"
+            }
+        }
+
+        /// Whether this symptom represents an urgent security/attack scenario
+        /// that warrants immediate physical containment guidance.
+        public var isUrgentAttackVector: Bool {
+            switch self {
+            case .suspiciousUSB, .actingOnOwn, .interceptedComms, .feelingWatched:
+                return true
+            default:
+                return false
             }
         }
 
@@ -47,6 +65,59 @@ public enum Triage {
         public static func matching(_ flag: String?) -> Symptom? {
             guard let flag = flag?.trimmingCharacters(in: .whitespaces).lowercased(), !flag.isEmpty else { return .displayBroken }
             return allCases.first { $0.flag == flag }
+        }
+    }
+
+    /// Calm 3-step physical containment ("Stop the Bleeding") before scanning.
+    public static func emergencyFirstAid(for symptom: Symptom) -> [String] {
+        switch symptom {
+        case .suspiciousUSB:
+            return [
+                "Unplug any untrusted USB cable, charger, or kiosk immediately.",
+                "Turn on Airplane Mode — it cuts Wi-Fi, Bluetooth, and wireless ADB while still letting USB work on your own Mac.",
+                "Plug into your own Mac with a trusted cable and run the read-only Doctor Care scan below."
+            ]
+        case .interceptedComms:
+            return [
+                "Do not enter banking or email passwords on this phone right now.",
+                "Turn on Airplane Mode if you suspect active remote access, or keep cellular on only long enough to dial *#21# to check call forwarding.",
+                "Plug into your own Mac and run the read-only Doctor Care scan below to inspect SMS/notification readers."
+            ]
+        default:
+            return [
+                "Turn on Airplane Mode to immediately stop remote Wi-Fi, Bluetooth, or network activity (USB to your Mac still works).",
+                "Do not factory-reset yet if you want to see what changed first.",
+                "Plug into your own Mac with a trusted cable and run the read-only Doctor Care scan below."
+            ]
+        }
+    }
+
+    /// On-phone steps that unprivileged `adb` (uid 2000) cannot perform for the user.
+    public static func manualSafetySteps(for symptom: Symptom) -> [String] {
+        switch symptom {
+        case .suspiciousUSB:
+            return [
+                "In Settings → Developer options, tap \"Revoke USB debugging authorizations\", then turn USB debugging OFF once finished.",
+                "Check Settings → Security → Encryption & credentials → Trusted credentials → User, and remove any unfamiliar root certificates.",
+                "Enable Auto Blocker (Samsung) or USB Protection (Android) so unknown USB data connections stay blocked while locked."
+            ]
+        case .actingOnOwn:
+            return [
+                "In Settings → Connected devices / Bluetooth, unpair any unfamiliar keyboard, mouse (HID), or unknown device.",
+                "Check Settings → Accessibility → Installed apps and turn off anything you do not recognize.",
+                "Restart the phone in Safe Mode if odd touches continue — if it stops in Safe Mode, a user app caused it."
+            ]
+        case .interceptedComms:
+            return [
+                "Dial *#21# on the phone keypad to check whether calls or SMS are being forwarded (dial ##002# to cancel all forwarding).",
+                "In Settings → Network & internet → SIMs, turn OFF \"Allow 2G\" if your phone offers it (blocks IMSI-catcher downgrades).",
+                "Call your carrier from another phone to set a SIM/port-out PIN lock, and change critical passwords from a separate, clean device."
+            ]
+        default:
+            return [
+                "When finished with Dr Robot, turn USB debugging OFF in Developer options.",
+                "If you still suspect compromise, change banking and email passwords from a separate, clean device."
+            ]
         }
     }
 
@@ -138,16 +209,20 @@ public enum Triage {
         let risky = Indicators.notable(c.risks).filter { $0.level >= .high }
         let changes = recentChanges(c, now: now)
         let sideloaded = c.userPackages.filter { $0.enabled && Indicators.isSideloaded($0) }
+        let shellInstalled = c.userPackages.filter { $0.enabled && $0.installer == "com.android.shell" }
         let d = c.device
 
         var headline: String
         var evidence: [String] = []
-        let found = !alarms.isEmpty || !risky.isEmpty
+        let found = !alarms.isEmpty || !risky.isEmpty || (symptom == .suspiciousUSB && !shellInstalled.isEmpty)
         if found {
             headline = "Signs of compromise were found on this phone"
             for a in alarms { evidence.append("\(a.severity.label): \(a.title)") }
             for r in risky {
                 evidence.append("High-risk app: \(r.packageID) — \(r.signals.first ?? "an unusual combination of rights")")
+            }
+            if !shellInstalled.isEmpty {
+                evidence.append("Installed over USB/ADB (com.android.shell): " + shellInstalled.map { $0.packageID }.joined(separator: ", "))
             }
         } else {
             headline = "No signs of compromise in what Dr Robot can see"
@@ -213,6 +288,15 @@ public enum Triage {
             case .feelingWatched:
                 next.append("Watching software needs rights: an accessibility service, a notification reader, a device admin or a VPN. The checks above show this phone has none from outside the system.")
                 next.append("If you are still in doubt, a factory reset removes every user-space app there is — and change your passwords from another device first.")
+            case .suspiciousUSB:
+                next.append("No USB-installed or high-risk apps appeared in what Dr Robot can read. Follow the on-phone USB safety steps below (especially Revoke USB debugging authorizations).")
+                next.append("Check the 3-day recent-changes list below for any app installed around the time the cable was plugged in.")
+            case .actingOnOwn:
+                next.append("No rogue accessibility, overlay, or high-risk user apps were found. Unpair unfamiliar Bluetooth devices and check if ghost touches stop with the charger unplugged (faulty chargers can cause phantom touches).")
+                next.append("Run a Full check to inspect background jobs, thermal spikes, and recent crashes.")
+            case .interceptedComms:
+                next.append("No third-party notification readers or high-risk spyware apps were found on the phone itself. SS7/carrier interception happens on the telecom network, outside the phone.")
+                next.append("Follow the carrier & 2G safety steps below (dial *#21#, disable 2G, and lock your SIM/port-out PIN with your carrier).")
             case .other:
                 next.append("Run a Full check for the complete picture — Findings lists everything worth acting on.")
             }
