@@ -89,6 +89,8 @@ final class AppModel: ObservableObject {
     /// The shot taken during the differential, and the user's own comparison of it.
     @Published var triageShotPath: String?
     @Published var triageDifferential: Triage.DifferentialAnswer?
+    // Phone Storage Analyzer.
+    @Published var storageAnalysis: StorageAnalysis?
     // Wi-Fi pairing — "Connect over Wi-Fi, no cable".
     /// What the network is advertising, from the last search.
     @Published var wifiPairing: [Wireless.Service] = []
@@ -718,6 +720,86 @@ final class AppModel: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         message = "Copied \(selectedBrand.rawValue) setup steps to clipboard."
+    }
+
+    // MARK: - Phone Storage Analyzer & Pruning
+
+    func analyzePhoneStorage() async {
+        guard !busy else { return }
+        guard consent.allowsReading else { showAnalysisConsent = true; return }
+        guard let serial = selectedSerial, ready else {
+            errorMessage = "Connect and authorize a phone first."
+            return
+        }
+        busy = true
+        progress = "Scanning phone storage and largest files…"
+        defer { busy = false }
+        storageAnalysis = await StorageAnalyzer.analyze(adb: Adb(), serial: serial)
+    }
+
+    func clearCachesFromStorage() async {
+        guard !busy, let serial = selectedSerial, ready else { return }
+        guard consent.allowsModifying else { showModifyConsent = true; return }
+        busy = true
+        progress = "Clearing temporary app caches…"
+        defer { busy = false }
+        let res = await StorageAnalyzer.clearAppCaches(adb: Adb(), serial: serial, dataDir: dataDir)
+        if res.ok {
+            message = res.note
+            storageAnalysis = await StorageAnalyzer.analyze(adb: Adb(), serial: serial)
+        } else {
+            errorMessage = res.note
+        }
+    }
+
+    func prunePhoneFile(_ file: StorageFile, saveToMacFirst: Bool) async {
+        guard !busy, let serial = selectedSerial, ready else { return }
+        guard consent.allowsModifying else { showModifyConsent = true; return }
+
+        var backupFolder: String? = nil
+        if saveToMacFirst {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.prompt = "Save Here & Remove from Phone"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            backupFolder = url.path
+        }
+
+        busy = true
+        progress = saveToMacFirst ? "Copying “\(file.name)” to Mac…" : "Removing “\(file.name)” from phone…"
+        defer { busy = false }
+        let res = await StorageAnalyzer.pruneFile(adb: Adb(), serial: serial, remotePath: file.path,
+                                                saveToMacFolder: backupFolder, dataDir: dataDir)
+        if res.ok {
+            message = res.note
+            storageAnalysis = await StorageAnalyzer.analyze(adb: Adb(), serial: serial)
+        } else {
+            errorMessage = res.note
+        }
+    }
+
+    func movePhoneFileToSD(_ file: StorageFile, sdMountPath: String) async {
+        guard !busy, let serial = selectedSerial, ready else { return }
+        guard consent.allowsModifying else { showModifyConsent = true; return }
+        busy = true
+        progress = "Moving “\(file.name)” to SD card…"
+        defer { busy = false }
+        let res = await StorageAnalyzer.moveFileToSDCard(adb: Adb(), serial: serial, remotePath: file.path,
+                                                         sdMountPath: sdMountPath, dataDir: dataDir)
+        if res.ok {
+            message = res.note
+            storageAnalysis = await StorageAnalyzer.analyze(adb: Adb(), serial: serial)
+        } else {
+            errorMessage = res.note
+        }
+    }
+
+    func openAppStorage(_ packageID: String) async {
+        guard let serial = selectedSerial, ready else { return }
+        let ok = await StorageAnalyzer.openAppStorageOnPhone(adb: Adb(), serial: serial, packageID: packageID)
+        if !ok { errorMessage = "Could not open app storage settings on the phone." }
     }
 
     /// The phone's transport: the real adb when it exists.
