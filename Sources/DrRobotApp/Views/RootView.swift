@@ -3,6 +3,7 @@ import DrRobotCore
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .system
 
     enum Section: String, CaseIterable, Identifiable {
         case triage = "Something's wrong"
@@ -165,6 +166,17 @@ struct RootView: View {
                 Image(systemName: "folder")
             }
             .help("Show where Dr Robot keeps its reports on this Mac")
+
+            Menu {
+                Picker("Appearance", selection: $appearanceMode) {
+                    ForEach(AppearanceMode.allCases) { m in
+                        Label(m.title, systemImage: m.symbol).tag(m)
+                    }
+                }
+            } label: {
+                Image(systemName: appearanceMode.symbol)
+            }
+            .help("Switch between System, Light (Daylight Paper), and Dark (Night Titanium)")
         }
     }
 

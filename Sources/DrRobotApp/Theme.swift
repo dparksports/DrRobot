@@ -1,39 +1,131 @@
+import AppKit
 import SwiftUI
 import DrRobotCore
 
-/// Titanium Editorial design system inspired by brushed titanium hardware
-/// and warm archival paper with a vermilion bookmark accent.
-enum Theme {
-    // MARK: - Titanium Canvas
-    static let titaniumTop = Color(red: 0.34, green: 0.36, blue: 0.40)
-    static let titaniumMid = Color(red: 0.24, green: 0.26, blue: 0.30)
-    static let titaniumBottom = Color(red: 0.15, green: 0.17, blue: 0.20)
+/// User-selectable appearance mode for eye comfort.
+enum AppearanceMode: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
 
-    static let titaniumGradient = LinearGradient(
-        colors: [titaniumTop, titaniumMid, titaniumBottom],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light (Daylight Paper)"
+        case .dark: return "Dark (Night Titanium)"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon.stars"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+/// Adaptive Titanium Editorial design system:
+/// - Light ("Daylight Paper"): soft brushed silver-titanium canvas + warm archival paper cards.
+/// - Dark ("Night Titanium"): deep brushed titanium canvas + warm graphite cards (no pitch-black halation).
+enum Theme {
+    private static func dynamic(
+        light: (CGFloat, CGFloat, CGFloat, CGFloat),
+        dark: (CGFloat, CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: c.3)
+        })
+    }
+
+    // MARK: - Titanium Canvas
+    static let titaniumTop = dynamic(
+        light: (0.90, 0.915, 0.935, 1.0),
+        dark: (0.20, 0.22, 0.255, 1.0)
+    )
+    static let titaniumMid = dynamic(
+        light: (0.85, 0.87, 0.895, 1.0),
+        dark: (0.145, 0.16, 0.19, 1.0)
+    )
+    static let titaniumBottom = dynamic(
+        light: (0.80, 0.82, 0.855, 1.0),
+        dark: (0.10, 0.11, 0.135, 1.0)
+    )
+
+    static var titaniumGradient: LinearGradient {
+        LinearGradient(
+            colors: [titaniumTop, titaniumMid, titaniumBottom],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    static let canvasTitleInk = dynamic(
+        light: (0.11, 0.125, 0.15, 1.0),
+        dark: (0.95, 0.94, 0.92, 1.0)
     )
 
     // MARK: - Editorial Paper Surfaces & Ink
-    static let paperSurface = Color(red: 0.98, green: 0.97, blue: 0.955)
-    static let paperWell = Color(red: 0.935, green: 0.922, blue: 0.898)
-    static let paperHairline = Color.black.opacity(0.08)
+    static let paperSurface = dynamic(
+        light: (0.98, 0.97, 0.955, 1.0),
+        dark: (0.18, 0.195, 0.225, 1.0)
+    )
+    static let paperWell = dynamic(
+        light: (0.935, 0.922, 0.898, 1.0),
+        dark: (0.235, 0.25, 0.285, 1.0)
+    )
+    static let paperHairline = dynamic(
+        light: (0.0, 0.0, 0.0, 0.07),
+        dark: (1.0, 1.0, 1.0, 0.09)
+    )
 
-    static let paperInk = Color(red: 0.12, green: 0.135, blue: 0.16)
-    static let paperSecondaryInk = Color(red: 0.38, green: 0.37, blue: 0.345)
+    static let paperInk = dynamic(
+        light: (0.12, 0.135, 0.16, 1.0),
+        dark: (0.945, 0.935, 0.91, 1.0)
+    )
+    static let paperSecondaryInk = dynamic(
+        light: (0.37, 0.36, 0.335, 1.0),
+        dark: (0.68, 0.665, 0.635, 1.0)
+    )
 
     // MARK: - Accents & Semantic Colors
-    static let coralAccent = Color(red: 0.945, green: 0.32, blue: 0.24)
-    static let tealHealthy = Color(red: 0.05, green: 0.56, blue: 0.53)
-    static let amberWarning = Color(red: 0.82, green: 0.50, blue: 0.04)
-    static let slateLow = Color(red: 0.22, green: 0.45, blue: 0.72)
+    static let coralAccent = dynamic(
+        light: (0.93, 0.31, 0.23, 1.0),
+        dark: (1.0, 0.42, 0.34, 1.0)
+    )
+    static let tealHealthy = dynamic(
+        light: (0.05, 0.55, 0.52, 1.0),
+        dark: (0.18, 0.77, 0.72, 1.0)
+    )
+    static let amberWarning = dynamic(
+        light: (0.80, 0.48, 0.04, 1.0),
+        dark: (0.96, 0.68, 0.22, 1.0)
+    )
+    static let slateLow = dynamic(
+        light: (0.22, 0.45, 0.72, 1.0),
+        dark: (0.42, 0.66, 0.94, 1.0)
+    )
 
     static func severityColor(_ s: Severity) -> Color {
         switch s {
         case .critical: return coralAccent
         case .high: return amberWarning
-        case .medium: return Color(red: 0.72, green: 0.52, blue: 0.08)
+        case .medium: return dynamic(
+            light: (0.70, 0.50, 0.08, 1.0),
+            dark: (0.92, 0.74, 0.28, 1.0)
+        )
         case .low: return slateLow
         case .info: return paperSecondaryInk
         }
@@ -136,7 +228,7 @@ struct VitalMeterTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Theme.paperWell.opacity(0.55))
+                .fill(Theme.paperWell.opacity(0.60))
         )
         .accessibilityElement(children: .combine)
     }

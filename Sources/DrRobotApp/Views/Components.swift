@@ -61,7 +61,7 @@ struct Page<Content: View>: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(title)
                         .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.canvasTitleInk)
                         .padding(.bottom, 2)
                     content()
                 }
@@ -101,7 +101,7 @@ struct Card<Content: View>: View {
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Theme.paperSurface)
-                .shadow(color: Color.black.opacity(0.24), radius: 12, x: 0, y: 5)
+                .shadow(color: Color.black.opacity(0.14), radius: 10, x: 0, y: 4)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
