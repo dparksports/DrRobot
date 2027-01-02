@@ -4,6 +4,7 @@ import DrRobotCore
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @AppStorage("appearanceMode") private var appearanceMode: AppearanceMode = .system
+    @PlainState private var showWifiConnect = false
 
     enum Section: String, CaseIterable, Identifiable {
         case triage = "Something's wrong"
@@ -75,6 +76,9 @@ struct RootView: View {
         }
         .sheet(isPresented: $model.showScreenshotsConsent) {
             ConsentView(kind: .screenshots).environmentObject(model)
+        }
+        .sheet(isPresented: $showWifiConnect) {
+            WifiConnectSheet().environmentObject(model)
         }
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -159,6 +163,14 @@ struct RootView: View {
                 .disabled(model.busy || !model.ready)
                 .help("Adds battery, background activity and network detail")
             }
+
+            Button {
+                showWifiConnect = true
+            } label: {
+                Label("Connect", systemImage: "wifi")
+            }
+            .disabled(model.busy)
+            .help("Pair or connect to a phone over Wi-Fi — only runs when you click")
 
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: model.dataDir)])
@@ -251,5 +263,27 @@ struct ConsentView: View {
             return ("camera", "Allow Dr Robot to take screenshots of the phone?", Consent.screenshotsText, "What screenshots show",
                     "Only use Dr Robot on a phone you own or have been asked to fix.", "Allow screenshots")
         }
+    }
+}
+
+/// Toolbar-triggered Wi-Fi pairing & connect sheet (strictly user-initiated).
+struct WifiConnectSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            WifiCard()
+                .environmentObject(model)
+
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 580)
+        .background(Theme.titaniumGradient)
     }
 }
